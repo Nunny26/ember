@@ -26,6 +26,10 @@ use super::{
 };
 
 pub(super) fn render_tab(b: &Builder, mut root: RawDiv) -> RawDiv {
+   if let Some(health) = patch_health(b) {
+      root = heading(b, root, "Patch health");
+      root = b.push_div(root, health);
+   }
    root = heading(b, root, "Developer");
    root = b.push_div(root, developer_card(b));
    root = heading(b, root, "Startup");
@@ -42,15 +46,78 @@ pub(super) fn about_tab(b: &Builder, mut root: RawDiv) -> RawDiv {
    root
 }
 
-/// A muted heading above a card, so a long tab reads as groups. The space
-/// above it is larger than the space to its card, which ties it to that card.
+/// A heading above a group, in Discord's settings style.
 fn heading(b: &Builder, mut root: RawDiv, title: &str) -> RawDiv {
-   if let Some(mut label) = super::page::section_title(b, title, b.theme.muted, 13.0) {
-      b.style_div(&mut label, |s| s.length(s.at.padding[0], super::gpui_px(10.0)));
+   if let Some(label) = super::page::section_title(b, title) {
       root = b.push_div(root, label);
    }
    root
 }
+
+/// What this Discord build lacks, as a callout: one summary line that opens
+/// to the features as tags. `None` when everything works.
+fn patch_health(b: &Builder) -> Option<RawDiv> {
+   const ALIGN_CENTER: u8 = 4;
+   const FLEX_WRAP: u8 = 1;
+   let failed = crate::health::snapshot().feature_failures();
+   if failed.is_empty() {
+      return None;
+   }
+   let open = UI_STATE_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+   let build = crate::discord_version::installed()
+      .map_or_else(|| "this Discord build".to_owned(), |build| format!("Discord {build}"));
+   let plural = if failed.len() == 1 { "feature" } else { "features" };
+   let summary = format!("{} {plural} off on {build}", failed.len());
+
+   let mut group = b.card(12.0, 16.0, 8.0, 0.0);
+   let mut head = b.h_row(12.0, true);
+   b.style_div(&mut head, |s| s.set(s.at.align_items, ALIGN_CENTER));
+   let title = b.text_line_weighted(&summary, b.theme.text, 15.0, Some(600.0))?;
+   head = b.push_div(head, title);
+   let toggle = if open { "Hide \u{25B4}" } else { "Show \u{25BE}" };
+   if let Some(label) = b.text_line_weighted(toggle, b.theme.muted, 13.0, Some(600.0)) {
+      head = b.push_div(head, label);
+   }
+   #[cfg(all(windows, x86_desktop))]
+   super::hover_background(&mut head, "ember-patch-health", b.theme.hover);
+   b.style_div(&mut head, |s| {
+      s.lengths(&s.at.padding, super::gpui_px(6.0));
+      s.lengths(&s.at.corner_radii, super::gpui_px(super::chrome::SMALL_RADIUS));
+   });
+   group = b.push_div(group, b.clickable(head, Action::TogglePatchHealth));
+   if open {
+      // In line with the summary, which sits in its hover padding.
+      let mut body = b.v_stack(12.0);
+      b.style_div(&mut body, |s| {
+         s.length(s.at.padding[1], super::gpui_px(6.0));
+         s.length(s.at.padding[3], super::gpui_px(6.0));
+      });
+      if let Some(note) = b.text_line(
+         "Everything else in Ember works. These come back once Ember supports this build.",
+         b.theme.muted,
+         13.0,
+      ) {
+         body = b.push_div(body, note);
+      }
+      let mut tags = b.h_row(6.0, false);
+      b.style_div(&mut tags, |s| {
+         s.set(s.at.flex_wrap, FLEX_WRAP);
+         s.lengths(&s.at.gap, super::gpui_px(6.0));
+      });
+      for patch in &failed {
+         if let Some(tag) = b.chip(&feature_label(patch.name), b.theme.text, 0.08) {
+            tags = b.push_div(tags, tag);
+         }
+      }
+      body = b.push_div(body, tags);
+      group = b.push_div(group, body);
+   }
+   Some(group)
+}
+
+/// Whether the Patch health callout is open.
+pub(super) static UI_STATE_OPEN: std::sync::atomic::AtomicBool =
+   std::sync::atomic::AtomicBool::new(false);
 
 /// Discord's staff switches, Ember's developer mode, and the runtime
 /// controls.
@@ -61,7 +128,7 @@ fn developer_card(b: &Builder) -> RawDiv {
       b.switch_row(
          "sunbird-staff-unlock",
          "Staff Unlock",
-         Some("Unlock Discord staff-only settings, experiments, and internal developer menus."),
+         Some("Discord's staff-only settings, experiments and developer menus."),
          phoenix_runtime::staff_enabled(),
          Action::ToggleStaff,
       ),
@@ -72,10 +139,7 @@ fn developer_card(b: &Builder) -> RawDiv {
       b.switch_row(
          "sunbird-developer-mode",
          "Developer Mode",
-         Some(
-            "Unlock advanced tools such as installing any Windows Discord build from \
-             Discord's manifests. Builds installed this way can break Ember's patches.",
-         ),
+         Some("Install any Discord build from Discord's manifests. Other builds can break Ember."),
          crate::config::load().developer_mode,
          Action::ToggleDeveloperMode,
       ),
@@ -86,10 +150,7 @@ fn developer_card(b: &Builder) -> RawDiv {
       b.action_row(
          "sunbird-open-devtools",
          "Runtime Console & DevTools",
-         &format!(
-            "Evaluate JavaScript in QuickJS and view live runtime logs ({}).",
-            phoenix_ui_desktop::DEVTOOLS_SHORTCUT
-         ),
+         &format!("Live logs and a JavaScript console. {}", phoenix_ui_desktop::DEVTOOLS_SHORTCUT),
          "Open DevTools",
          BtnVariant::Secondary,
          BtnSize::Medium,
@@ -105,8 +166,7 @@ fn developer_card(b: &Builder) -> RawDiv {
       )
    } else {
       (
-         "Restart Discord with every plugin off for one start, to find one that crashes or \
-          freezes it. Your plugin choices are kept.",
+         "Start once with every plugin off, to find one that crashes Discord.",
          "Restart Without Plugins",
          Action::RestartWithoutPlugins,
       )
@@ -135,7 +195,7 @@ fn startup_card(b: &Builder) -> RawDiv {
       b.switch_row(
          "sunbird-auto-start",
          "Start Ember on login",
-         Some("Open Discord with Ember when you sign in to your computer."),
+         None,
          config.auto_start,
          Action::SetStartupSetting(|config, on| config.auto_start = on),
       ),
@@ -148,28 +208,9 @@ fn startup_card(b: &Builder) -> RawDiv {
          b.switch_row(
             "sunbird-start-minimized",
             "Start minimized on login",
-            Some("Open Discord in the system tray when Ember starts at Windows sign-in."),
+            Some("Opens in the system tray."),
             config.start_minimized,
             Action::SetStartupSetting(|config, on| config.start_minimized = on),
-         ),
-      );
-   }
-   let failed = crate::health::snapshot().feature_failures();
-   if !failed.is_empty() {
-      let names = failed
-         .iter()
-         .map(|patch| feature_label(patch.name))
-         .collect::<Vec<_>>()
-         .join(", ");
-      start_card = b.push_div(start_card, b.divider());
-      start_card = b.push_div(
-         start_card,
-         b.text_block(
-            "Patch Health",
-            &format!(
-               "Off on this Discord build: {names}. Everything else in Ember works, and these \
-                come back once Ember supports the build."
-            ),
          ),
       );
    }

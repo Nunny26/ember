@@ -1,8 +1,9 @@
 //! The Ember page's palette and metrics, so every tab draws from one theme
-//! instead of re-reading Discord's tokens in each card. Ember's own orange
-//! marks what is Ember's: its logo, the chosen tab, section headings and the
-//! plugins that are on. Discord's tokens fill in everything else, so the page
-//! still follows the light, dark and custom themes.
+//! instead of re-reading Discord's tokens in each card. The page follows
+//! Discord's own settings: flat surfaces a step off the background, hairline
+//! dividers, uppercase muted headings. Ember's orange is kept to its logo and
+//! the chosen tab; Discord's tokens fill in everything else, so the page
+//! follows the light, dark and custom themes.
 
 use crate::mana_theme::{
    color_to_hsla,
@@ -11,10 +12,13 @@ use crate::mana_theme::{
 
 /// The widest the content column grows, in logical pixels. Discord's settings
 /// pane is much wider on a large window, and a full-width form reads badly.
-pub(super) const CONTENT_WIDTH: f32 = 920.0;
+pub(super) const CONTENT_WIDTH: f32 = 740.0;
 
-/// Ember's own version, shown in the header and on the About page. The engine
-/// underneath keeps Sunbird's version for its plugin compatibility checks.
+/// Corner radii: cards and groups, then inputs and small buttons. Pills and
+/// switches are fully round ([`PILL`]).
+pub(super) const CARD_RADIUS: f32 = 8.0;
+pub(super) const SMALL_RADIUS: f32 = 4.0;
+pub(super) const PILL: f32 = 9999.0;
 
 /// Ember orange, `#FF6B2C`, as GPUI `[h, s, l, a]`.
 pub(super) const EMBER: [f32; 4] = [0.0498, 1.0, 0.586, 1.0];
@@ -39,6 +43,11 @@ pub(super) struct Theme {
    pub(super) code:     [f32; 4],
    /// [`EMBER`], for what is Ember's own.
    pub(super) ember:    [f32; 4],
+   /// A card or group, a step off the settings background. A tint of the
+   /// text color, so it lifts off whatever a theme paints behind it.
+   pub(super) surface:  [f32; 4],
+   /// [`Self::surface`] under the pointer.
+   pub(super) hover:    [f32; 4],
 }
 
 impl Theme {
@@ -54,6 +63,8 @@ impl Theme {
          border:   color_to_hsla(pal.border, None),
          code:     color_to_hsla(pal.bg_code, None),
          ember:    EMBER,
+         surface:  Self::alpha(color_to_hsla(pal.text, None), 0.035),
+         hover:    Self::alpha(color_to_hsla(pal.text, None), 0.07),
       }
    }
 

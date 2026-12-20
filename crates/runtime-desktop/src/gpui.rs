@@ -677,6 +677,7 @@ enum Action {
    RestartWithoutPlugins,
    CheckEmberUpdate,
    RestartToUpdate,
+   TogglePatchHealth,
    #[cfg(any(windows, target_os = "linux"))]
    DiscordUpdate(DiscordStep),
    RefreshCatalog,
@@ -876,6 +877,9 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          Action::OpenDevTools => phoenix_ui_desktop::open_devtools(),
          Action::RestartSunbird => crate::restart_after_update(),
          Action::CheckEmberUpdate => crate::ember_update::check_now(),
+         Action::TogglePatchHealth => {
+            general::UI_STATE_OPEN.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+         },
          Action::RestartToUpdate => crate::ember_update::restart(),
          // Restarting exits the process, so it runs off Discord's UI thread.
          Action::RestartWithoutPlugins => {
@@ -1364,15 +1368,16 @@ impl Builder {
       d
    }
 
-   /// Rounded bordered card container matching Discord's native Settings cards.
-   fn card(&self, gap_px: f32, pad_px: f32, radius_px: f32, border_alpha: f32) -> RawDiv {
-      let border = chrome::Theme::alpha(self.theme.border, border_alpha);
-      let mut d = self.v_stack(gap_px);
+   /// A flat settings group, like Discord's own: a surface a step off the
+   /// background with no border, its rows split by [`Self::divider`]s. The
+   /// radius is always [`chrome::CARD_RADIUS`] and rows sit 16 px apart; the
+   /// other arguments are kept for older call sites.
+   fn card(&self, _gap_px: f32, pad_px: f32, _radius_px: f32, _border_alpha: f32) -> RawDiv {
+      let mut d = self.v_stack(16.0);
       self.style_div(&mut d, |s| {
-         s.lengths(&s.at.border_widths, gpui_px(1.0));
-         s.lengths(&s.at.corner_radii, gpui_px(radius_px));
-         s.lengths(&s.at.padding, gpui_px(pad_px));
-         s.hsla(s.at.border_color, border);
+         s.lengths(&s.at.corner_radii, gpui_px(chrome::CARD_RADIUS));
+         s.lengths(&s.at.padding, gpui_px(pad_px.max(16.0)));
+         s.solid_background(self.theme.surface);
       });
       d
    }
@@ -1385,8 +1390,8 @@ impl Builder {
       let mut badge = self.text_line(label, text, 12.0)?;
       self.style_div(&mut badge, |s| {
          s.solid_background(bg);
-         s.lengths(&s.at.corner_radii, gpui_px(6.0));
-         s.pad_xy(10.0, 4.0);
+         s.lengths(&s.at.corner_radii, gpui_px(chrome::PILL));
+         s.pad_xy(10.0, 3.0);
       });
       Some(badge)
    }
@@ -1397,8 +1402,8 @@ impl Builder {
       let mut pill = self.text_line(label, tint, 12.0)?;
       self.style_div(&mut pill, |s| {
          s.solid_background([tint[0], tint[1], tint[2], alpha]);
-         s.lengths(&s.at.corner_radii, gpui_px(6.0));
-         s.pad_xy(9.0, 3.0);
+         s.lengths(&s.at.corner_radii, gpui_px(chrome::PILL));
+         s.pad_xy(10.0, 3.0);
       });
       Some(pill)
    }
@@ -1646,10 +1651,8 @@ impl Builder {
    fn input_surface(&self, div: &mut RawDiv) {
       let theme = self.theme;
       self.style_div(div, |s| {
-         s.lengths(&s.at.border_widths, gpui_px(1.0));
-         s.lengths(&s.at.corner_radii, gpui_px(8.0));
+         s.lengths(&s.at.corner_radii, gpui_px(chrome::SMALL_RADIUS));
          s.pad_xy(12.0, 10.0);
-         s.hsla(s.at.border_color, chrome::Theme::alpha(theme.border, 0.6));
          s.solid_background(theme.code);
       });
    }
@@ -1681,9 +1684,13 @@ impl Builder {
    ) -> Option<RawAnyElement> {
       let mut cell = chain(self.sym.div_flex, self.raw_div());
       self.style_div(&mut cell, |s| {
-         s.lengths(&s.at.padding, gpui_px(6.0));
-         s.lengths(&s.at.corner_radii, gpui_px(4.0));
+         s.lengths(&s.at.padding, gpui_px(7.0));
+         s.lengths(&s.at.corner_radii, gpui_px(chrome::SMALL_RADIUS));
       });
+      // The tooltip wraps the cell in an element named `id`, so the cell's
+      // own hover state goes under another name.
+      #[cfg(all(windows, x86_desktop))]
+      hover_background(&mut cell, &format!("{id}-hover"), self.theme.hover);
       let path = crate::icons::path(&phoenix_runtime::IconSpec::Mana(mana.to_owned()));
       if let (Some(svgs), Some(path)) = (SVG.get(), path) {
          let mut icon = svg_icon(self, svgs, path, gpui_px(20.0), color);

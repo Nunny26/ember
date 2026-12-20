@@ -10,8 +10,6 @@ use super::{
    PluginFilter,
    RawDiv,
    UiState,
-   chain,
-   chrome::Theme,
    fraction,
    gpui_px,
    matches_query,
@@ -79,21 +77,19 @@ pub(super) fn render_tab(
    b.push_div(root, grid(b, "Plugins", cards, empty, Some(bulk_links(b))))
 }
 
-/// Enable All and Disable All as small green and red chips beside the plugin
-/// count, like the site's All and None.
+/// Enable All and Disable All as quiet pills beside the section heading.
 fn bulk_links(b: &Builder) -> RawDiv {
-   let mut links = b.h_row(8.0, false);
-   for (label, on, color) in [
-      ("Enable All", true, b.theme.ember),
-      ("Disable All", false, b.theme.muted),
-   ] {
-      if let Some(mut chip) = b.text_line_weighted(label, color, 13.0, Some(600.0)) {
-         b.style_div(&mut chip, |s| {
+   let mut links = b.h_row(6.0, false);
+   for (label, on) in [("Enable all", true), ("Disable all", false)] {
+      if let Some(mut pill) = b.text_line_weighted(label, b.theme.muted, 12.0, Some(600.0)) {
+         b.style_div(&mut pill, |s| {
             s.pad_xy(10.0, 3.0);
-            s.lengths(&s.at.corner_radii, gpui_px(4.0));
-            s.solid_background(Theme::alpha(color, 0.14));
+            s.lengths(&s.at.corner_radii, gpui_px(super::chrome::PILL));
+            s.solid_background(b.theme.surface);
          });
-         links = b.push_div(links, b.clickable(chip, Action::SetAllPlugins(on)));
+         #[cfg(all(windows, x86_desktop))]
+         super::hover_background(&mut pill, &format!("ember-bulk-{on}"), b.theme.hover);
+         links = b.push_div(links, b.clickable(pill, Action::SetAllPlugins(on)));
       }
    }
    links
@@ -214,12 +210,15 @@ fn card(b: &Builder, plugin: &PluginInfo) -> RawDiv {
    if plugin.state.supported() {
       controls = b.push_div(
          controls,
-         b.switch_row(
-            &format!("sunbird-plugin-{}", plugin.name),
-            "",
-            None,
-            plugin.state.is_on(),
-            Action::TogglePlugin(plugin.name.clone()),
+         tight_switch(
+            b,
+            b.switch_row(
+               &format!("sunbird-plugin-{}", plugin.name),
+               "",
+               None,
+               plugin.state.is_on(),
+               Action::TogglePlugin(plugin.name.clone()),
+            ),
          ),
       );
    }
@@ -256,24 +255,19 @@ pub(super) fn display_name(name: &str) -> String {
       .join(" ")
 }
 
-/// A card's name over its description, with `badge` under them.
-pub(super) fn card_text(b: &Builder, name: &str, desc: &str, badge: Option<RawDiv>) -> RawDiv {
-   let mut text = b.v_stack(6.0);
-   // The styled lines need optional symbols; a build without them still names
-   // the plugin and shows its description through the required text block.
-   match (
-      b.text_line_weighted(name, b.theme.text, 15.0, Some(600.0)),
-      b.text_line(desc, b.theme.muted, 13.0),
-   ) {
-      (Some(title), Some(line)) => {
-         text = b.push_div(text, title);
-         text = b.push_div(text, line);
-      },
-      _ => text = b.push_div(text, b.text_block(name, desc)),
-   }
-   match badge {
-      Some(badge) => b.push_div(text, badge),
-      None => text,
+/// A card's name, description and any `badge`, which [`frame`] lays out.
+pub(super) struct CardText {
+   name:  String,
+   desc:  String,
+   badge: Option<RawDiv>,
+}
+
+/// Packs a card's text for [`frame`].
+pub(super) fn card_text(_b: &Builder, name: &str, desc: &str, badge: Option<RawDiv>) -> CardText {
+   CardText {
+      name: name.to_owned(),
+      desc: desc.to_owned(),
+      badge,
    }
 }
 
@@ -288,11 +282,9 @@ pub(super) fn grid(
    end: Option<RawDiv>,
 ) -> RawDiv {
    const ALIGN_STRETCH: u8 = 6;
-   let mut body = b.v_stack(10.0);
+   let mut body = b.v_stack(8.0);
    let mut head = b.h_row(12.0, true);
-   if let Some(label) =
-      super::page::section_title(b, &format!("{title} ({})", cards.len()), b.theme.text, 16.0)
-   {
+   if let Some(label) = super::page::section_title(b, &format!("{title} \u{2014} {}", cards.len())) {
       head = b.push_div(head, label);
    }
    if let Some(end) = end {
@@ -304,10 +296,10 @@ pub(super) fn grid(
       message = b.push_div(message, b.text_block("Nothing here", empty));
       return b.push_div(body, message);
    }
-   let mut rows = b.v_stack(12.0);
+   let mut rows = b.v_stack(8.0);
    let mut cards = cards.into_iter();
    while let Some(first) = cards.next() {
-      let mut row = b.h_row(12.0, false);
+      let mut row = b.h_row(8.0, false);
       b.style_div(&mut row, |s| s.set(s.at.align_items, ALIGN_STRETCH));
       row = b.push_div(row, first);
       if let Some(second) = cards.next() {
@@ -327,50 +319,69 @@ pub(super) fn grid(
    b.push_div(body, rows)
 }
 
-/// A half-width card: `body` on the left, `controls` on the right.
-pub(super) fn frame(b: &Builder, body: RawDiv, controls: RawDiv) -> RawDiv {
-   frame_lit(b, body, controls, false)
-}
-
-/// [`frame`], with an Ember top edge and a warm tint while `lit`, as a plugin
-/// that is on shows.
-pub(super) fn frame_lit(b: &Builder, body: RawDiv, controls: RawDiv, lit: bool) -> RawDiv {
-   const ALIGN_START: u8 = 2;
-   const JUSTIFY_SPACE_BETWEEN: u8 = 6;
-   let mut card = chain(b.sym.div_flex, b.raw_div());
+/// A half-width card: the name and `controls` on one row, the description
+/// and any badge under them. Flat, like Discord's own setting tiles, with a
+/// lighter surface under the pointer.
+pub(super) fn frame(b: &Builder, text: CardText, controls: RawDiv) -> RawDiv {
+   const ALIGN_CENTER: u8 = 4;
+   let CardText { name, desc, badge } = text;
+   let mut card = b.v_stack(6.0);
    b.style_div(&mut card, |s| {
-      s.lengths(&s.at.gap, gpui_px(12.0));
-      s.set(s.at.align_items, ALIGN_START);
-      s.set(s.at.justify_content, JUSTIFY_SPACE_BETWEEN);
-      s.lengths(&s.at.border_widths, gpui_px(1.0));
-      s.lengths(&s.at.corner_radii, gpui_px(10.0));
-      s.lengths(&s.at.padding, gpui_px(14.0));
-      if lit {
-         // GPUI has one border color, so the edge is the top border drawn
-         // thicker, and the other sides take the orange faintly.
-         s.length(s.at.border_widths[0], gpui_px(3.0));
-         s.length(s.at.padding[0], gpui_px(12.0));
-         s.hsla(s.at.border_color, Theme::alpha(b.theme.ember, 0.55));
-         s.solid_background(Theme::alpha(b.theme.ember, 0.05));
-      } else {
-         s.hsla(s.at.border_color, Theme::alpha(b.theme.border, 0.24));
-         // A faint tint of the text color lifts the card off whatever the
-         // theme paints behind it, where a solid surface gray clashed with
-         // dark themes.
-         s.solid_background(Theme::alpha(b.theme.text, 0.03));
-      }
+      s.lengths(&s.at.corner_radii, gpui_px(super::chrome::CARD_RADIUS));
+      s.pad_xy(16.0, 14.0);
+      s.solid_background(b.theme.surface);
       s.length(s.at.size[0], fraction(0.5));
       // Flex items keep their content's width unless allowed below it, which
       // pushed the pair past the page and the text past the controls.
       s.length(s.at.min_size[0], gpui_px(0.0));
    });
-   let mut body = body;
-   b.style_div(&mut body, |s| {
+   #[cfg(all(windows, x86_desktop))]
+   super::hover_background(&mut card, &format!("ember-tile-{name}"), b.theme.hover);
+
+   let mut top = b.h_row(12.0, true);
+   b.style_div(&mut top, |s| s.set(s.at.align_items, ALIGN_CENTER));
+   // The styled lines need optional symbols; a build without them still names
+   // the card and shows its description through the required text block.
+   let title = b.text_line_weighted(&name, b.theme.text, 15.0, Some(600.0));
+   let line = (!desc.is_empty())
+      .then(|| b.text_line(&desc, b.theme.muted, 13.0))
+      .flatten();
+   let styled = title.is_some() && (desc.is_empty() || line.is_some());
+   let mut left = match title {
+      Some(title) if styled => title,
+      _ => b.text_block(&name, &desc),
+   };
+   b.style_div(&mut left, |s| {
       s.length(s.at.min_size[0], gpui_px(0.0));
       s.float(s.at.flex_shrink, 1.0);
    });
-   card = b.push_div(card, body);
+   top = b.push_div(top, left);
    let mut controls = controls;
    b.style_div(&mut controls, |s| s.float(s.at.flex_shrink, 0.0));
-   b.push_div(card, controls)
+   top = b.push_div(top, controls);
+   card = b.push_div(card, top);
+   if styled && let Some(line) = line {
+      card = b.push_div(card, line);
+   }
+   if let Some(badge) = badge {
+      let mut wrap = b.h_row(6.0, false);
+      b.style_div(&mut wrap, |s| s.length(s.at.padding[0], gpui_px(4.0)));
+      card = b.push_div(card, b.push_div(wrap, badge));
+   }
+   card
+}
+
+/// A card's switch without the row padding Discord's switch row brings, which
+/// would push the description away from the title.
+pub(super) fn tight_switch(b: &Builder, mut switch: RawDiv) -> RawDiv {
+   b.style_div(&mut switch, |s| {
+      s.length(s.at.margin[0], gpui_px(-5.0));
+      s.length(s.at.margin[2], gpui_px(-5.0));
+   });
+   switch
+}
+
+/// [`frame`] for a card that can be on. Whether it is shows in its switch.
+pub(super) fn frame_lit(b: &Builder, text: CardText, controls: RawDiv, _lit: bool) -> RawDiv {
+   frame(b, text, controls)
 }

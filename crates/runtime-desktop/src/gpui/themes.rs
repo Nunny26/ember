@@ -918,12 +918,15 @@ fn card(b: &Builder, theme: ThemeFile, active: Option<&str>, supported: bool) ->
    if supported {
       controls = b.push_div(
          controls,
-         b.switch_row(
-            &format!("sunbird-theme-{}", theme.file),
-            "",
-            None,
-            on,
-            Action::ToggleTheme(theme.file),
+         super::plugins::tight_switch(
+            b,
+            b.switch_row(
+               &format!("sunbird-theme-{}", theme.file),
+               "",
+               None,
+               on,
+               Action::ToggleTheme(theme.file),
+            ),
          ),
       );
    }

@@ -47,6 +47,7 @@ pub fn date() -> Option<String> {
 /// Compares the running Discord with the tested builds and shows a notice
 /// when it is none of them. Blocks on the network, so it runs off Discord's
 /// threads.
+#[cfg_attr(windows, expect(unreachable_code, reason = "Ember skips the tested-build notice on Windows"))]
 pub fn check() {
    #[cfg(target_os = "linux")]
    record_appimage();

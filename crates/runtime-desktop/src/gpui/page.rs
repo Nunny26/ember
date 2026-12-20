@@ -154,25 +154,68 @@ fn hero(b: &Builder, all: &[PluginInfo]) -> RawDiv {
    b.push_div(hero, b.divider())
 }
 
-/// Ember's flame in a rounded tile `px` wide, or nothing where icons cannot be
-/// drawn.
+/// Ember's logo, `px` wide: a warm white flame with a glowing amber core on
+/// an orange-to-red tile with a soft light edge. Nothing where icons cannot
+/// be drawn.
 pub(super) fn logo(b: &Builder, px: f32) -> Option<RawDiv> {
-   const ALIGN_CENTER: u8 = 4;
-   const JUSTIFY_CENTER: u8 = 3;
-   let path = crate::icons::register(chrome::FLAME_SVG)?;
-   let mut flame = crate::gpui::svg_any(path, gpui_px(px * 0.62), b.theme.ember)?;
+   // Taffy's order: Start, End, FlexStart, FlexEnd, Center.
+   const CENTER: u8 = 4;
+   const POSITION_ABSOLUTE: u8 = 1;
+   // The flame's box in its 24-unit view box is x 6..18, y 1.6..21.6: its
+   // middle sits 0.4 units above the view box's, so the stack moves down.
+   let size = px * 0.84;
+   let nudge = size * 0.4 / 24.0;
+
+   let flame_path = crate::icons::register(chrome::FLAME_SVG)?;
+   let mut flame = crate::gpui::svg_any(flame_path, gpui_px(size), chrome::LOGO_FLAME)?;
+   let mut stack = b.raw_div();
+   b.style_div(&mut stack, |s| {
+      s.length(s.at.size[0], gpui_px(size));
+      s.length(s.at.size[1], gpui_px(size));
+      s.length(s.at.margin[0], gpui_px(nudge * 2.0));
+   });
+   if !b.push_any(&mut stack, &mut flame) {
+      return None;
+   }
+   // The core sits in the hole the flame leaves, in the same box.
+   if let Some(core_path) = crate::icons::register(chrome::FLAME_CORE_SVG)
+      && let Some(mut core) = crate::gpui::svg_any(core_path, gpui_px(size), chrome::LOGO_CORE)
+   {
+      let mut layer = b.raw_div();
+      b.style_div(&mut layer, |s| {
+         s.set(s.at.position, POSITION_ABSOLUTE);
+         s.lengths(&s.at.inset, gpui_px(0.0));
+      });
+      if b.push_any(&mut layer, &mut core) {
+         stack = b.push_div(stack, layer);
+      }
+   }
+
+   let radius = px * 0.28;
+   // A light sheen over the top of the tile, fading out by its middle.
+   let mut sheen = b.raw_div();
+   b.style_div(&mut sheen, |s| {
+      s.set(s.at.position, POSITION_ABSOLUTE);
+      s.lengths(&s.at.inset, gpui_px(0.0));
+      s.lengths(&s.at.corner_radii, gpui_px(radius));
+      s.gradient_background(180.0, [0.0, 0.0, 1.0, 0.20], [0.0, 0.0, 1.0, 0.0]);
+   });
+
    let mut tile = b.raw_div();
    tile = super::chain(b.sym.div_flex, tile);
    b.style_div(&mut tile, |s| {
       s.length(s.at.size[0], gpui_px(px));
       s.length(s.at.size[1], gpui_px(px));
       s.float(s.at.flex_shrink, 0.0);
-      s.set(s.at.align_items, ALIGN_CENTER);
-      s.set(s.at.justify_content, JUSTIFY_CENTER);
-      s.lengths(&s.at.corner_radii, gpui_px(chrome::CARD_RADIUS));
-      s.solid_background(Theme::alpha(chrome::EMBER_GLOW, 0.14));
+      s.set(s.at.align_items, CENTER);
+      s.set(s.at.justify_content, CENTER);
+      s.lengths(&s.at.corner_radii, gpui_px(radius));
+      s.gradient_background(135.0, chrome::LOGO_TOP, chrome::LOGO_BOTTOM);
+      s.lengths(&s.at.border_widths, gpui_px(1.0));
+      s.hsla(s.at.border_color, [0.0, 0.0, 1.0, 0.22]);
    });
-   b.push_any(&mut tile, &mut flame).then_some(tile)
+   tile = b.push_div(tile, sheen);
+   Some(b.push_div(tile, stack))
 }
 
 /// A section heading as Discord's settings draw theirs: uppercase, 12 px,

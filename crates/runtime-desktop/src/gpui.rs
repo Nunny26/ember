@@ -1294,6 +1294,23 @@ impl Style {
          self.put(field + 0x18, [0u64; 6]);
       }
    }
+
+   /// `Some(Background::LinearGradient)` from `from` to `to`, blended in
+   /// Oklab: tag `1`, color space `1`, the angle in degrees (0 points up, 90
+   /// right) at `+0x18`, then two `(hsla, position)` stops and padding.
+   pub fn gradient_background(&self, angle: f32, from: [f32; 4], to: [f32; 4]) {
+      let field = self.at.background;
+      if field + 0x48 <= self.at.bytes {
+         self.put(field, [1u32, 1u32]);
+         self.put(field + 8, from);
+         self.put(field + 0x18, angle);
+         self.put(field + 0x1C, from);
+         self.put(field + 0x2C, 0.0f32);
+         self.put(field + 0x30, to);
+         self.put(field + 0x40, 1.0f32);
+         self.put(field + 0x44, 0u32);
+      }
+   }
 }
 
 // ---------------------------------------------------------------------------

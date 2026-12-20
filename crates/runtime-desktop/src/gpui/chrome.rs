@@ -22,8 +22,18 @@ pub(super) const PILL: f32 = 9999.0;
 
 /// Ember orange, `#FF6B2C`, as GPUI `[h, s, l, a]`.
 pub(super) const EMBER: [f32; 4] = [0.0498, 1.0, 0.586, 1.0];
-/// Ember amber, `#FFB020`, for the logo's inner glow.
-pub(super) const EMBER_GLOW: [f32; 4] = [0.113, 1.0, 0.563, 1.0];
+
+/// The logo tile's gradient, `#FF8A3D` at the top left to `#D93A1E`.
+pub(super) const LOGO_TOP: [f32; 4] = [0.0661, 1.0, 0.620, 1.0];
+pub(super) const LOGO_BOTTOM: [f32; 4] = [0.0242, 0.757, 0.484, 1.0];
+/// The logo's flame, a warm white, `#FFF4E6`.
+pub(super) const LOGO_FLAME: [f32; 4] = [0.0952, 1.0, 0.951, 1.0];
+/// The logo's glowing core, `#FFC233`.
+pub(super) const LOGO_CORE: [f32; 4] = [0.117, 1.0, 0.600, 1.0];
+
+/// The core [`FLAME_SVG`] cuts out, drawn on its own in [`LOGO_CORE`].
+pub(super) const FLAME_CORE_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 \
+   0 24 24\"><path d=\"M12 12.6c-.4 1.7-2.1 2.6-2.1 4.4a2.1 2.1 0 0 0 4.2 0c0-1.6-1.3-2.7-2.1-4.4Z\"/></svg>";
 
 /// Ember's flame: an outer flame with its core cut out.
 pub(super) const FLAME_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 \

@@ -28,8 +28,13 @@ if ($source -notmatch 'pub const VERSION: &str = "([^"]+)"') {
 }
 $version = $Matches[1]
 $tag = "v$version"
-gh release view $tag --repo $Repo *> $null
-if ($LASTEXITCODE -eq 0) {
+# gh says "release not found" on stderr, which Windows PowerShell 5.1 would
+# treat as a stopping error.
+$ErrorActionPreference = 'Continue'
+$null = gh release view $tag --repo $Repo 2>&1
+$released = $LASTEXITCODE -eq 0
+$ErrorActionPreference = 'Stop'
+if ($released) {
    throw "$tag is already released. Raise VERSION in ember_update.rs and rebuild first."
 }
 
@@ -61,4 +66,4 @@ $body = if ($Notes) { $Notes } else { $title }
 $assets = Get-ChildItem $out | ForEach-Object { $_.FullName }
 gh release create $tag @assets --repo $Repo --title $title --notes $body
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
-Write-Host "Published $title: installs pick it up within a few hours, or from About -> Check for Updates."
+Write-Host "Published ${title}: installs pick it up within a few hours, or from About -> Check for Updates."

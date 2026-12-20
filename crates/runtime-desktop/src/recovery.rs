@@ -189,11 +189,19 @@ pub fn restart() -> Result<(), String> {
 
 #[cfg(windows)]
 fn spawn_after_exit(launcher: &Path, pid: u32) -> std::io::Result<()> {
-   std::process::Command::new(launcher)
-      .arg("--wait-pid")
-      .arg(pid.to_string())
-      .spawn()
-      .map(drop)
+   use std::os::windows::process::CommandExt as _;
+
+   let mut command = std::process::Command::new(launcher);
+   command.arg("--wait-pid").arg(pid.to_string());
+   // How the launcher started this Discord (an explicit DLL, gate only), as
+   // a quoted command-line fragment: without it a launcher outside Ember's
+   // folder would act as the installed one.
+   if let Some(args) = std::env::var_os("SUNBIRD_RESTART_ARGS")
+      && !args.is_empty()
+   {
+      command.raw_arg(args);
+   }
+   command.spawn().map(drop)
 }
 
 #[cfg(unix)]

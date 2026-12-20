@@ -50,6 +50,15 @@ pub fn date() -> Option<String> {
 pub fn check() {
    #[cfg(target_os = "linux")]
    record_appimage();
+   // Ember follows no tested-build list: Discord's own updater keeps its
+   // build, and Patch Health and the About page say what that build
+   // supports. Sunbird's "newer than Ember supports" offer would downgrade
+   // Discord to a build Sunbird pinned.
+   #[cfg(windows)]
+   {
+      log::info!("discord version: Ember shows no tested-build notice");
+      return;
+   }
    // Prerelease asks for its own pin, whatever stable offered before.
    if crate::channel_gate::on_prerelease() {
       crate::channel_gate::check_on_start();

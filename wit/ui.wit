@@ -588,8 +588,8 @@ interface ui {
       accent: option<rgb>,
       /// How long it stays; `none` until closed.
       seconds: option<u32>,
-      /// The `discord://` link of what the banner is about. Desktop cannot open channel links
-      /// in place yet, so a click closes the banner instead.
+      /// A `discord://-/channels/...` link that a left click on the banner opens. A right
+      /// click closes it.
       link: option<string>,
       corner: banner-corner,
    }

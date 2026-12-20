@@ -1650,11 +1650,9 @@ impl Platform for Desktop {
          }),
          actions:   Vec::new(),
       };
-      // Phoenix quits when handed a channel link on its command line, the
-      // way profile links reach it, so a click closes the banner instead.
       let extra = notices::Extra {
-         closes_on_click: true,
-         top:             banner.top,
+         link: banner.link.filter(|link| in_app_channel_link(link)).map(str::to_owned),
+         top:  banner.top,
       };
       if notices::show_with(notice, extra).is_none() {
          phoenix_ui_desktop::notify(banner.title, banner.body);
@@ -2441,7 +2439,9 @@ fn open_url(url: &str) -> Result<(), UiRefusal> {
    // Windows may route discord:// to another client. Phoenix forwards a link
    // passed on its command line to the running window.
    #[cfg(windows)]
-   if url.strip_prefix("discord://-/users/").is_some_and(|id| id.parse::<u64>().is_ok()) {
+   if url.strip_prefix("discord://-/users/").is_some_and(|id| id.parse::<u64>().is_ok())
+      || in_app_channel_link(url)
+   {
       return std::env::current_exe()
          .and_then(|exe| std::process::Command::new(exe).arg(url).spawn())
          .map(drop)
@@ -2451,6 +2451,28 @@ fn open_url(url: &str) -> Result<(), UiRefusal> {
       log::warn!("open {url}: {err}");
       UiRefusal::Failed
    })
+}
+
+/// Whether `url` is `discord://-/channels/<server or @me>/<channel>`, with an
+/// optional message ID, every part checked so the command line gets nothing
+/// else.
+fn in_app_channel_link(url: &str) -> bool {
+   let Some(rest) = url.strip_prefix("discord://-/channels/") else {
+      return false;
+   };
+   let parts: Vec<&str> = rest.split('/').collect();
+   let id = |part: &str| {
+      !part.is_empty() && part.len() <= 20 && part.bytes().all(|b| b.is_ascii_digit())
+   };
+   matches!(parts.len(), 2 | 3)
+      && (parts[0] == "@me" || id(parts[0]))
+      && parts[1..].iter().all(|part| id(part))
+}
+
+/// Opens a `discord://` link in this Discord, off the UI thread.
+pub fn open_link(url: &str) {
+   let url = url.to_owned();
+   std::thread::spawn(move || open_url(&url));
 }
 
 /// Opens user `id`'s profile, off the UI thread since opening a URL can pump

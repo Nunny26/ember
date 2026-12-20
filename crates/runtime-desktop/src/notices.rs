@@ -128,13 +128,14 @@ impl Notice {
    }
 }
 
-/// What a plugin banner adds to a [`Notice`]: whether a click anywhere on it
-/// closes it, and the corner it stacks in.
-#[derive(Clone, Copy, Default)]
+/// What a plugin banner adds to a [`Notice`]: a link a left click on it opens
+/// (a right click closes it), and the corner it stacks in.
+#[derive(Clone, Default)]
 pub struct Extra {
-   pub closes_on_click: bool,
+   /// A `discord://` link opened by a left click on the banner.
+   pub link: Option<String>,
    /// Stacks in the window's top right, not its bottom right.
-   pub top:             bool,
+   pub top:  bool,
 }
 
 struct Shown {
@@ -345,8 +346,8 @@ unsafe extern "C" fn action_callback(
    });
 }
 
-/// A press on a banner that closes on a click, carrying the banner's ID in
-/// its data pointer like [`CLOSE_VTBL`].
+/// A press on a banner with a link, carrying the banner's ID in its data
+/// pointer like [`CLOSE_VTBL`].
 static CARD_VTBL: RcFnVtbl = RcFnVtbl {
    drop_in_place: noop_drop as *const c_void,
    size:          0,
@@ -357,7 +358,9 @@ static CARD_VTBL: RcFnVtbl = RcFnVtbl {
    extra:         std::ptr::null(),
 };
 
-/// Closes the banner pressed, with any mouse button.
+/// A left press opens the banner's link and closes it; any other button only
+/// closes it. A press on its `×` reaches this too, so the work waits a moment
+/// off the render thread and does nothing once the `×` has closed the banner.
 unsafe fn card_press(
    data: *const u8,
    _event: *mut u8,
@@ -366,10 +369,30 @@ unsafe fn card_press(
    window: *const c_void,
    _app: *mut u8,
 ) {
+   use crate::os::{
+      DesktopOs,
+      Os,
+   };
    let _ = std::panic::catch_unwind(|| {
-      if phase == crate::modal::PHASE_BUBBLE && crate::modal::hovered(hitbox, window) {
-         dismiss(data as u64);
+      if phase != crate::modal::PHASE_BUBBLE || !crate::modal::hovered(hitbox, window) {
+         return;
       }
+      let id = data as u64;
+      let left = Os::primary_held() != Some(false);
+      std::thread::spawn(move || {
+         std::thread::sleep(Duration::from_millis(40));
+         let Some(link) = shown()
+            .iter()
+            .find(|shown| shown.id == id)
+            .map(|shown| shown.extra.link.clone())
+         else {
+            return;
+         };
+         dismiss(id);
+         if left && let Some(link) = link {
+            crate::open_link(&link);
+         }
+      });
    });
 }
 
@@ -511,7 +534,8 @@ fn banner(slot: usize, id: u64, notice: &Notice, extra: &Extra, left: Option<f32
       s.solid_background(surface());
    });
    card = gpui::push_div(card, heading);
-   if extra.closes_on_click {
+   if extra.link.is_some() {
+      gpui::style_div(&mut card, |s| s.set(s.at.mouse_cursor, CURSOR_POINTING_HAND));
       crate::modal::listen_mouse_down(&mut card, id as *mut u8, &CARD_VTBL);
    }
    // A plugin's own accent also colours the banner's left edge.
@@ -617,7 +641,7 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Vec<RawDiv> {
             up.push((
                entry.id,
                Arc::clone(&entry.notice),
-               entry.extra,
+               entry.extra.clone(),
                left,
             ));
          }

@@ -73,6 +73,11 @@ type OptimisticDeleteFn = unsafe extern "C" fn(
 
 /// Six arguments up to build 2383, which adds a seventh. Passing it to older
 /// builds only hands them a stack slot they never read.
+/// Its first two arguments, then the other two registers and ten stack words.
+/// Builds have grown its arguments (six, seven from 2383, more by 2.0.101989),
+/// and a detour that forwards fewer leaves the rest as whatever its own frame
+/// holds, which crashed the first message drawn. Words past the real
+/// arguments are the caller's own frame, read and passed on unused.
 type BuildMessageBodyFn = unsafe extern "C" fn(
    msg: *const c_void,
    config: *mut c_void,
@@ -81,6 +86,13 @@ type BuildMessageBodyFn = unsafe extern "C" fn(
    s0: u64,
    s1: u64,
    s2: u64,
+   s3: u64,
+   s4: u64,
+   s5: u64,
+   s6: u64,
+   s7: u64,
+   s8: u64,
+   s9: u64,
 ) -> *mut c_void;
 
 type RenderRowFn = unsafe extern "C" fn(
@@ -757,7 +769,7 @@ fn install_body_tint(
 
    // SAFETY: runs from `prepare` before Discord threads execute;
    // `build_body_detour` forwards all of `build_message_body`'s arguments
-   // (six, or seven from build 2383).
+   // and the stack words past them.
    let Some(orig) = (unsafe {
       crate::hook::<BuildMessageBodyFn>(
          image,
@@ -775,6 +787,7 @@ fn install_body_tint(
    );
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn build_body_detour(
    msg: *const c_void,
    config: *mut c_void,
@@ -783,12 +796,24 @@ unsafe extern "C" fn build_body_detour(
    s0: u64,
    s1: u64,
    s2: u64,
+   s3: u64,
+   s4: u64,
+   s5: u64,
+   s6: u64,
+   s7: u64,
+   s8: u64,
+   s9: u64,
 ) -> *mut c_void {
    let Some(orig) = ORIG_BUILD_BODY.get().copied() else {
       return ptr::null_mut();
    };
-   // SAFETY: these are the body builder's own arguments, forwarded verbatim.
-   unsafe { tinting_body(msg, config, || orig(msg, config, a2, a3, s0, s1, s2)) }
+   // SAFETY: these are the body builder's own arguments and the stack words
+   // after them, forwarded verbatim.
+   unsafe {
+      tinting_body(msg, config, || {
+         orig(msg, config, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7, s8, s9)
+      })
+   }
 }
 
 /// Runs `build` with the body text colors plugins asked for the message

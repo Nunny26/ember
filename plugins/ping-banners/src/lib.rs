@@ -1,7 +1,7 @@
 //! PingBanners for Ember: a banner in Discord's top right corner when someone
 //! pings or DMs you, naming the server and channel it came from, with the
-//! sender's picture and a preview. A click or the `×` closes it. It hands
-//! Ember the message's link too, for when Desktop can jump to it.
+//! sender's picture and a preview. A left click jumps to the message, a right
+//! click or the `×` closes it.
 //!
 //! Ported from the Vencord userplugin at github.com/Nunny26/PingBanners. It
 //! reads servers, channels, roles and mute settings from Discord's own cache,
@@ -766,7 +766,7 @@ async fn test_banner() {
    show_banner(&Banner {
       title: "Ember › #general · Mention".to_owned(),
       body: Some(
-         "PingBanners: this is what a ping looks like. Click it or the × to close it."
+         "PingBanners: this is what a ping looks like. A real one jumps to the message when clicked; right-click closes it."
             .to_owned(),
       ),
       picture,
@@ -782,8 +782,8 @@ struct PingBanners;
 
 #[sunbird_sdk::plugin(
    grants: [gateway],
-   description: "Shows a banner in the top right when you are pinged or DMed, naming the server and channel it came from",
-   version: "1.0.0",
+   description: "Shows a banner in the top right when you are pinged or DMed, naming the server and channel, with a click to jump to the message",
+   version: "1.0.1",
    author: "Nunny26",
    tags: Hook,
 )]

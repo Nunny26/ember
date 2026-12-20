@@ -48,7 +48,7 @@ use sha2::{
 
 /// This build's version. A release must raise it: installs only take a
 /// release whose version is higher.
-pub const VERSION: &str = "1.3.0";
+pub const VERSION: &str = "1.3.1";
 /// Where releases are published.
 pub const REPO: &str = "Nunny26/ember";
 const MANIFEST: &str = "ember-update.json";

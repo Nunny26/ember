@@ -452,6 +452,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ping-banners"
+version = "1.0.0"
+dependencies = [
+ "sunbird-sdk",
+]
+
+[[package]]
 name = "plain-folder-icons"
 version = "0.1.0"
 dependencies = [

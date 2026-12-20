@@ -49,6 +49,7 @@ members  = [
   "notification-volume",
   "plain-folder-icons",
   "pin-dms",
+  "ping-banners",
   "questify",
   "quick-delete",
   "quick-mention",

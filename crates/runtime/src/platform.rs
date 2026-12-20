@@ -988,6 +988,23 @@ pub struct BannerPicture<'a> {
    pub round: bool,
 }
 
+/// A plugin banner with its own accent, timing, click link and corner, for
+/// [`Platform::rich_banner`].
+#[derive(Clone, Copy, Debug)]
+pub struct RichBanner<'a> {
+   pub title:   &'a str,
+   pub body:    Option<&'a str>,
+   pub picture: Option<BannerPicture<'a>>,
+   /// `0xRRGGBB`.
+   pub accent:  Option<u32>,
+   /// `None` stays until closed.
+   pub seconds: Option<u32>,
+   /// A `discord://` link a click on it opens.
+   pub link:    Option<&'a str>,
+   /// The window's top right, else its bottom right.
+   pub top:     bool,
+}
+
 /// Why the platform could not register a wasm slash command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandRefusal {
@@ -1148,6 +1165,18 @@ pub trait Platform: Sync {
       _sticky: bool,
       _picture: Option<BannerPicture<'_>>,
    ) {
+   }
+
+   /// [`Platform::banner`] with its own accent, timing, click link and
+   /// corner, where the platform draws them.
+   fn rich_banner(&self, plugin: &str, banner: RichBanner<'_>) {
+      self.banner(
+         plugin,
+         banner.title,
+         banner.body,
+         banner.seconds.is_none(),
+         banner.picture,
+      );
    }
 
    /// The Discord build this runs in, as `web/discord.json` and the site's

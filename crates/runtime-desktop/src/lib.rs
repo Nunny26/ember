@@ -1632,6 +1632,35 @@ impl Platform for Desktop {
       }
    }
 
+   fn rich_banner(&self, plugin: &str, banner: phoenix_runtime::RichBanner<'_>) {
+      let notice = notices::Notice {
+         source:    plugin.to_owned(),
+         title:     banner.title.to_owned(),
+         body:      banner.body.map(str::to_owned),
+         accent:    banner.accent.map(|rgb| 0xFF00_0000 | rgb),
+         duration:  banner
+            .seconds
+            .map(|seconds| std::time::Duration::from_secs(seconds.clamp(1, 600).into())),
+         pressable: false,
+         picture:   banner.picture.map(|picture| {
+            notices::Picture {
+               url:   picture.url.to_owned(),
+               round: picture.round,
+            }
+         }),
+         actions:   Vec::new(),
+      };
+      // Phoenix quits when handed a channel link on its command line, the
+      // way profile links reach it, so a click closes the banner instead.
+      let extra = notices::Extra {
+         closes_on_click: true,
+         top:             banner.top,
+      };
+      if notices::show_with(notice, extra).is_none() {
+         phoenix_ui_desktop::notify(banner.title, banner.body);
+      }
+   }
+
    fn notify(&self, notice: Notice<'_>) {
       match notice {
          Notice::UpdateAvailable(update) => {

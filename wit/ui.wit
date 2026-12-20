@@ -575,6 +575,26 @@ interface ui {
    /// `notify` with the `https` picture at `url` on the banner's left, like an avatar or a server
    /// icon, when the plugin may load images from its host. Phones show the banner without it.
    notify-picture: func(title: string, body: option<string>, sticky: bool, url: string, shape: picture-shape);
+   /// Where a `banner` stacks in Discord's window.
+   enum banner-corner { top-right, bottom-right }
+   /// A banner with more say over its look and what a click on it does than `notify`.
+   record banner {
+      title: string,
+      body: option<string>,
+      /// An `https` picture on the banner's left, as `notify-picture` takes it.
+      picture: option<string>,
+      shape: picture-shape,
+      /// Its left edge and countdown bar, in place of the theme's accent.
+      accent: option<rgb>,
+      /// How long it stays; `none` until closed.
+      seconds: option<u32>,
+      /// The `discord://` link of what the banner is about. Desktop cannot open channel links
+      /// in place yet, so a click closes the banner instead.
+      link: option<string>,
+      corner: banner-corner,
+   }
+   /// Shows `banner`. Desktop only: phones show it as `notify` does.
+   show-banner: func(banner: banner);
    copy: func(text: string);
    open-url: func(url: string) -> result<_, ui-error>;
 }

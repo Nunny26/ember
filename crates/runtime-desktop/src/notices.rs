@@ -36,8 +36,16 @@ use crate::gpui::{
 
 pub const DURATION: Duration = Duration::from_secs(5);
 
-/// The newest banners shown at once. The others wait until one is closed.
+/// The newest banners shown at once in the bottom corner. The others wait
+/// until one is closed.
 const MAX_SHOWN: usize = 3;
+/// The same for the top corner, where plugins put banners about new messages.
+const MAX_SHOWN_TOP: usize = 4;
+/// Room above the top corner's banners for Discord's title bar and channel
+/// header.
+const TOP_MARGIN: f32 = 64.0;
+/// A banner's coloured left edge.
+const EDGE: f32 = 4.0;
 /// Banners kept, shown or waiting: past it the oldest go.
 const MAX_KEPT: usize = 50;
 const WIDTH: f32 = 400.0;
@@ -120,9 +128,19 @@ impl Notice {
    }
 }
 
+/// What a plugin banner adds to a [`Notice`]: whether a click anywhere on it
+/// closes it, and the corner it stacks in.
+#[derive(Clone, Copy, Default)]
+pub struct Extra {
+   pub closes_on_click: bool,
+   /// Stacks in the window's top right, not its bottom right.
+   pub top:             bool,
+}
+
 struct Shown {
    id:     u64,
    notice: Arc<Notice>,
+   extra:  Extra,
    /// Set when it first shows, so a banner waiting behind the shown ones keeps
    /// its whole duration.
    until:  Option<Instant>,
@@ -175,6 +193,11 @@ pub fn wait_ready(wait: Duration) {
 /// Shows `notice` and returns its ID, or `None` when banners cannot be drawn
 /// on this build.
 pub fn show(notice: Notice) -> Option<u64> {
+   show_with(notice, Extra::default())
+}
+
+/// [`show`] closing on a click or in the top corner.
+pub fn show_with(notice: Notice, extra: Extra) -> Option<u64> {
    static NEXT: AtomicU64 = AtomicU64::new(1);
 
    if !READY.load(Ordering::Acquire) {
@@ -186,6 +209,7 @@ pub fn show(notice: Notice) -> Option<u64> {
       shown.push(Shown {
          id,
          notice: Arc::new(notice),
+         extra,
          until: None,
       });
       let extra = shown.len().saturating_sub(MAX_KEPT);
@@ -208,8 +232,7 @@ fn expire(native_animation: bool) {
       let now = Instant::now();
       let before = shown.len();
       shown.retain(|shown| shown.until.is_none_or(|until| until > now));
-      let waiting = shown.len().saturating_sub(MAX_SHOWN);
-      if !native_animation && shown[waiting..].iter().any(|shown| shown.until.is_some()) {
+      if !native_animation && shown.iter().any(|shown| shown.until.is_some()) {
          animate_at.get_or_insert(now + FALLBACK_TICK);
       } else {
          animate_at = None;
@@ -322,6 +345,34 @@ unsafe extern "C" fn action_callback(
    });
 }
 
+/// A press on a banner that closes on a click, carrying the banner's ID in
+/// its data pointer like [`CLOSE_VTBL`].
+static CARD_VTBL: RcFnVtbl = RcFnVtbl {
+   drop_in_place: noop_drop as *const c_void,
+   size:          0,
+   align:         1,
+   call_once:     card_press as *const c_void,
+   call_mut:      card_press as *const c_void,
+   call:          card_press as *const c_void,
+   extra:         std::ptr::null(),
+};
+
+/// Closes the banner pressed, with any mouse button.
+unsafe fn card_press(
+   data: *const u8,
+   _event: *mut u8,
+   phase: u8,
+   hitbox: *const c_void,
+   window: *const c_void,
+   _app: *mut u8,
+) {
+   let _ = std::panic::catch_unwind(|| {
+      if phase == crate::modal::PHASE_BUBBLE && crate::modal::hovered(hitbox, window) {
+         dismiss(data as u64);
+      }
+   });
+}
+
 /// The close cross's mouse-down listener. It is zero-sized, so the banner's ID
 /// rides in its data pointer, which GPUI never reads or frees.
 static CLOSE_VTBL: RcFnVtbl = RcFnVtbl {
@@ -406,7 +457,7 @@ fn text(text: &str, argb: u32, font_px: f32) -> Option<RawDiv> {
 
 /// One banner. Button IDs go by `slot`, so they stay a handful however many
 /// banners come and go.
-fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<RawDiv> {
+fn banner(slot: usize, id: u64, notice: &Notice, extra: &Extra, left: Option<f32>) -> Option<RawDiv> {
    const ALIGN_START: u8 = 2;
    let pal = crate::mana_theme::sunbird_palette();
    let accent_hsla = notice.accent.map_or_else(
@@ -460,6 +511,22 @@ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<Ra
       s.solid_background(surface());
    });
    card = gpui::push_div(card, heading);
+   if extra.closes_on_click {
+      crate::modal::listen_mouse_down(&mut card, id as *mut u8, &CARD_VTBL);
+   }
+   // A plugin's own accent also colours the banner's left edge.
+   if notice.accent.is_some() {
+      let mut edge = gpui::raw_div()?;
+      gpui::style_div(&mut edge, |s| {
+         s.set(s.at.position, POSITION_ABSOLUTE);
+         s.lengths(&[s.at.inset[0], s.at.inset[2], s.at.inset[3]], gpui_px(0.0));
+         s.length(s.at.size[0], gpui_px(EDGE));
+         s.length(s.at.corner_radii[0], gpui_px(8.0));
+         s.length(s.at.corner_radii[3], gpui_px(8.0));
+         s.solid_background(accent_hsla);
+      });
+      card = gpui::push_div(card, edge);
+   }
    if notice.pressable
       && let Some(open) = gpui::build_raw_button(
          &format!("sunbird-notice-{slot}-open"),
@@ -511,78 +578,110 @@ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<Ra
    Some(card)
 }
 
-/// The newest banners still up, stacked in the window's bottom right corner
-/// under a count of those waiting, or `None` when there are none.
+/// One corner's banners still up: the newest of them, and how many wait.
+type Corner = (Vec<(u64, Arc<Notice>, Extra, Option<f32>)>, usize);
+
+/// The newest banners still up, a stack in the window's bottom right corner
+/// and one in its top right, each under a count of those waiting. Empty when
+/// there are none.
 ///
 /// # Safety
 ///
 /// Called during a GPUI render with its live `window` and `app` pointers.
-pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Vec<RawDiv> {
    let now = Instant::now();
-   let (up, waiting): (Vec<_>, usize) = {
+   let corners: [Corner; 2] = {
       let mut shown = shown();
-      let waiting = shown.len().saturating_sub(MAX_SHOWN);
       let mut started = false;
-      for entry in &mut shown[waiting..] {
-         if entry.until.is_none()
-            && let Some(duration) = entry.notice.duration
-         {
-            // A `durationMs` past what `Instant` holds stays until closed.
-            entry.until = now.checked_add(duration);
-            started |= entry.until.is_some();
+      let corners = [false, true].map(|top| {
+         let at: Vec<usize> = (0..shown.len())
+            .filter(|&index| shown[index].extra.top == top)
+            .collect();
+         let max = if top { MAX_SHOWN_TOP } else { MAX_SHOWN };
+         let waiting = at.len().saturating_sub(max);
+         let mut up = Vec::new();
+         for &index in &at[waiting..] {
+            let entry = &mut shown[index];
+            if entry.until.is_none()
+               && let Some(duration) = entry.notice.duration
+            {
+               // A `durationMs` past what `Instant` holds stays until closed.
+               entry.until = now.checked_add(duration);
+               started |= entry.until.is_some();
+            }
+            let left = entry.until.zip(entry.notice.duration).map(|(until, duration)| {
+               (until.saturating_duration_since(now).as_secs_f32()
+                  / duration.as_secs_f32().max(f32::EPSILON))
+               .clamp(0.0, 1.0)
+            });
+            up.push((
+               entry.id,
+               Arc::clone(&entry.notice),
+               entry.extra,
+               left,
+            ));
          }
-      }
-      let up = shown[waiting..]
-         .iter()
-         .map(|shown| {
-            let left = shown
-               .until
-               .zip(shown.notice.duration)
-               .map(|(until, duration)| {
-                  (until.saturating_duration_since(now).as_secs_f32()
-                     / duration.as_secs_f32().max(f32::EPSILON))
-                  .clamp(0.0, 1.0)
-               });
-            (shown.id, Arc::clone(&shown.notice), left)
-         })
-         .collect();
+         (up, waiting)
+      });
       drop(shown);
       if started {
          WAKE.notify_one();
       }
-      (up, waiting)
+      corners
    };
-   if up.is_empty() {
-      return None;
-   }
-   let width = if up.iter().any(|(_, notice, _)| notice.actions.len() > 2) {
-      WIDE
-   } else {
-      WIDTH
-   };
-   let mut stack = gpui::v_stack(8.0)?;
-   gpui::style_div(&mut stack, |s| {
-      s.set(s.at.position, POSITION_ABSOLUTE);
-      s.length(s.at.inset[1], gpui_px(MARGIN));
-      s.length(s.at.inset[2], gpui_px(MARGIN));
-      s.length(s.at.size[0], gpui_px(width));
-   });
-   // A press on a banner stays on it: under Settings lies its backdrop, which
-   // would close Settings, and elsewhere the chat.
-   crate::modal::swallow_presses(&mut stack);
-   if waiting > 0 {
-      stack = gpui::push_div(stack, waiting_pill(waiting)?);
-   }
    let mut animating = false;
-   for (slot, (id, notice, left)) in up.iter().enumerate() {
-      if let Some(banner) = banner(slot, *id, notice, *left) {
-         stack = gpui::push_div(stack, banner);
-         animating |= left.is_some_and(|left| left > 0.0);
+   let mut stacks = Vec::new();
+   let mut slot = 0;
+   for (top, (up, waiting)) in [false, true].into_iter().zip(corners) {
+      if up.is_empty() {
+         continue;
       }
+      let width = if up.iter().any(|(_, notice, ..)| notice.actions.len() > 2) {
+         WIDE
+      } else {
+         WIDTH
+      };
+      let Some(mut stack) = gpui::v_stack(8.0) else {
+         continue;
+      };
+      gpui::style_div(&mut stack, |s| {
+         s.set(s.at.position, POSITION_ABSOLUTE);
+         s.length(s.at.inset[1], gpui_px(MARGIN));
+         if top {
+            s.length(s.at.inset[0], gpui_px(TOP_MARGIN));
+         } else {
+            s.length(s.at.inset[2], gpui_px(MARGIN));
+         }
+         s.length(s.at.size[0], gpui_px(width));
+      });
+      // A press on a banner stays on it: under Settings lies its backdrop,
+      // which would close Settings, and elsewhere the chat.
+      crate::modal::swallow_presses(&mut stack);
+      // The count of those waiting sits on the side away from the corner.
+      if waiting > 0
+         && !top
+         && let Some(pill) = waiting_pill(waiting)
+      {
+         stack = gpui::push_div(stack, pill);
+      }
+      for (id, notice, extra, left) in &up {
+         if let Some(banner) = banner(slot, *id, notice, extra, *left) {
+            stack = gpui::push_div(stack, banner);
+            animating |= left.is_some_and(|left| left > 0.0);
+         }
+         slot += 1;
+      }
+      if waiting > 0
+         && top
+         && let Some(pill) = waiting_pill(waiting)
+      {
+         stack = gpui::push_div(stack, pill);
+      }
+      stacks.push(stack);
    }
    if animating {
       // SAFETY: the render's live window and app, as supplied by the caller.
       unsafe { crate::modal::request_animation_frame(window, app) };
    }
-   Some(stack)
+   stacks
 }

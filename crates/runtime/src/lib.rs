@@ -75,6 +75,7 @@ pub mod wasm;
 pub use platform::{
    Align,
    BannerPicture,
+   RichBanner,
    ButtonSpec,
    ButtonStyle,
    ChoiceSpec,

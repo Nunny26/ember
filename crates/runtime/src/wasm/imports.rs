@@ -3091,6 +3091,40 @@ impl ui::Host for Guest {
       }
    }
 
+   fn show_banner(&mut self, banner: ui::Banner) {
+      let picture = banner.picture.as_deref().filter(|url| {
+         let allowed = url.starts_with("https://") && self.plugin.permissions.image(url);
+         if !allowed {
+            log::warn!(
+               "[{}] show-banner: no picture from {}",
+               self.plugin.name,
+               url_host(url).as_deref().unwrap_or("that URL")
+            );
+         }
+         allowed
+      });
+      let link = banner
+         .link
+         .as_deref()
+         .filter(|link| link.starts_with("discord://") && self.plugin.permissions.link(link));
+      if let Some(platform) = crate::platform() {
+         platform.rich_banner(&self.plugin.name, crate::platform::RichBanner {
+            title: &banner.title,
+            body: banner.body.as_deref(),
+            picture: picture.map(|url| {
+               crate::platform::BannerPicture {
+                  url,
+                  round: matches!(banner.shape, ui::PictureShape::Circle),
+               }
+            }),
+            accent: banner.accent.map(|rgb| rgb & 0x00FF_FFFF),
+            seconds: banner.seconds,
+            link,
+            top: matches!(banner.corner, ui::BannerCorner::TopRight),
+         });
+      }
+   }
+
    fn copy(&mut self, text: String) {
       if let Some(platform) = crate::platform()
          && let Err(refused) = platform.copy(&text)

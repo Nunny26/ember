@@ -1,4 +1,4 @@
-//! The Sunbird page shell: the content column, the hero card, the tab bar,
+//! The Ember page shell: the content column, the hero card, the tab bar,
 //! and the toolbar shared by the plugins and catalog tabs.
 
 use std::{
@@ -6,17 +6,13 @@ use std::{
    ffi::c_void,
 };
 
-use phoenix_runtime::{
-   PluginInfo,
-   update,
-};
+use phoenix_runtime::PluginInfo;
 
 use super::{
    Action,
    BtnSize,
    BtnVariant,
    Builder,
-   RELEASE,
    RawAnyElement,
    RawDiv,
    SELECT_FN_VTBL,
@@ -25,6 +21,7 @@ use super::{
    W_FULL,
    catalog,
    chrome,
+   chrome::Theme,
    general,
    gpui_px,
    native_select,
@@ -73,40 +70,60 @@ pub(super) fn render(
       },
       Tab::Themes => themes::render_tab(b, column),
       Tab::General => general::render_tab(b, column),
-      Tab::Updater => b.push_div(column, general::updater_card(b)),
+      Tab::Updater => general::about_tab(b, column),
    };
 
    page = b.push_div(page, column);
    b.write_any(page, sret);
 }
 
-/// The one card above every tab: which Sunbird this is, what state it is in,
-/// and the two actions that matter everywhere.
+/// The header above every tab: Ember's flame and name, how many plugins are
+/// on, Reload All, then anything wrong or waiting. DevTools lives on the
+/// Ember page and behind Ctrl+Shift+X.
 fn hero(b: &Builder, all: &[PluginInfo]) -> RawDiv {
    let total = all.len();
    let enabled = all.iter().filter(|plugin| plugin.state.is_on()).count();
-   let counts = if total == 0 {
-      format!("v{RELEASE} · No plugins installed yet")
+   let failed = crate::health::snapshot().feature_failures().len();
+   let mut counts = if total == 0 {
+      format!("v{} \u{b7} No plugins installed yet", crate::ember_update::VERSION)
    } else {
-      format!("v{RELEASE} · {enabled} of {total} plugins on")
+      format!("v{} \u{b7} {enabled} of {total} plugins on", crate::ember_update::VERSION)
    };
+   if failed > 0 {
+      let plural = if failed == 1 { "feature" } else { "features" };
+      counts.push_str(&format!(" \u{b7} {failed} {plural} off on this build"));
+   }
 
-   let mut hero = b.card(10.0, 18.0, 12.0, 0.24);
+   let mut hero = b.v_stack(12.0);
+   b.style_div(&mut hero, |s| {
+      s.lengths(&s.at.border_widths, gpui_px(1.0));
+      // A thicker top edge in Ember orange, like the cards of plugins that are on.
+      s.length(s.at.border_widths[0], gpui_px(3.0));
+      s.lengths(&s.at.corner_radii, gpui_px(12.0));
+      s.lengths(&s.at.padding, gpui_px(18.0));
+      s.hsla(s.at.border_color, Theme::alpha(b.theme.ember, 0.45));
+      s.solid_background(Theme::alpha(b.theme.ember, 0.06));
+   });
    let mut top = b.h_row(16.0, true);
-   let mut names = b.v_stack(4.0);
+   let mut brand = b.h_row(14.0, false);
+   if let Some(logo) = logo(b, 44.0) {
+      brand = b.push_div(brand, logo);
+   }
+   let mut names = b.v_stack(2.0);
    // The styled lines need optional symbols; a build without them still names
-   // Sunbird and its version through the required text block.
+   // Ember and its version through the required text block.
    match (
-      b.text_line_weighted("Sunbird", b.theme.text, 24.0, Some(600.0)),
-      b.text_line(&counts, b.theme.muted, 14.0),
+      b.text_line_weighted("Ember", b.theme.text, 24.0, Some(700.0)),
+      b.text_line(&counts, b.theme.muted, 13.0),
    ) {
       (Some(title), Some(sub)) => {
          names = b.push_div(names, title);
          names = b.push_div(names, sub);
       },
-      _ => names = b.push_div(names, b.text_block("Sunbird", &counts)),
+      _ => names = b.push_div(names, b.text_block("Ember", &counts)),
    }
-   top = b.push_div(top, names);
+   brand = b.push_div(brand, names);
+   top = b.push_div(top, brand);
 
    let mut actions = b.h_row(8.0, false);
    actions = b.push_button(
@@ -117,45 +134,27 @@ fn hero(b: &Builder, all: &[PluginInfo]) -> RawDiv {
       BtnSize::Medium,
       Action::ReloadAll,
    );
-   actions = b.push_button(
-      actions,
-      "sunbird-header-devtools",
-      "DevTools",
-      BtnVariant::Secondary,
-      BtnSize::Medium,
-      Action::OpenDevTools,
-   );
    top = b.push_div(top, actions);
    hero = b.push_div(hero, top);
 
    // What is wrong or waiting. A healthy, current build shows no chips.
    let mut chips = b.h_row(8.0, false);
    let mut shown = false;
-   let failed = crate::health::snapshot().feature_failures().len();
-   if failed > 0 {
-      let plural = if failed == 1 { "patch" } else { "patches" };
-      let label = format!("{failed} {plural} off on this Discord build");
-      if let Some(chip) = b.chip(&label, b.theme.danger, 0.16) {
-         chips = b.push_div(chips, chip);
-         shown = true;
-      }
-   }
    if crate::safe_mode::reason().is_some()
       && let Some(chip) = b.chip("Safe mode: plugins off", b.theme.danger, 0.16)
    {
       chips = b.push_div(chips, chip);
       shown = true;
    }
-   if let Some(found) = update::found()
-      && let Some(chip) = b.chip(
-         if crate::update_is_staged(&found) {
-            "Restart to apply"
-         } else {
-            "Update available"
-         },
-         b.theme.positive,
-         0.16,
-      )
+   let update = match crate::ember_update::state() {
+      crate::ember_update::State::Ready { version } => Some(format!("Ember {version} ready: restart to update")),
+      crate::ember_update::State::Downloading { version, .. } => {
+         Some(format!("Downloading Ember {version}"))
+      },
+      _ => None,
+   };
+   if let Some(label) = update
+      && let Some(chip) = b.chip(&label, b.theme.ember, 0.16)
    {
       chips = b.push_div(chips, chip);
       shown = true;
@@ -166,23 +165,80 @@ fn hero(b: &Builder, all: &[PluginInfo]) -> RawDiv {
    b.push_div(hero, chips)
 }
 
-/// The tab row shown when the native sidebar cannot host Sunbird's pages.
+/// Ember's flame in a rounded tile `px` wide, or nothing where icons cannot be
+/// drawn.
+pub(super) fn logo(b: &Builder, px: f32) -> Option<RawDiv> {
+   const ALIGN_CENTER: u8 = 4;
+   const JUSTIFY_CENTER: u8 = 3;
+   let path = crate::icons::register(chrome::FLAME_SVG)?;
+   let mut flame = crate::gpui::svg_any(path, gpui_px(px * 0.62), b.theme.ember)?;
+   let mut tile = b.raw_div();
+   tile = super::chain(b.sym.div_flex, tile);
+   b.style_div(&mut tile, |s| {
+      s.length(s.at.size[0], gpui_px(px));
+      s.length(s.at.size[1], gpui_px(px));
+      s.float(s.at.flex_shrink, 0.0);
+      s.set(s.at.align_items, ALIGN_CENTER);
+      s.set(s.at.justify_content, JUSTIFY_CENTER);
+      s.lengths(&s.at.corner_radii, gpui_px(px * 0.27));
+      s.solid_background(Theme::alpha(chrome::EMBER_GLOW, 0.16));
+      s.lengths(&s.at.border_widths, gpui_px(1.0));
+      s.hsla(s.at.border_color, Theme::alpha(b.theme.ember, 0.35));
+   });
+   b.push_any(&mut tile, &mut flame).then_some(tile)
+}
+
+/// A section title: a short Ember bar, then `title` in `color`.
+pub(super) fn section_title(b: &Builder, title: &str, color: [f32; 4], px: f32) -> Option<RawDiv> {
+   let label = b.text_line_weighted(title, color, px, Some(700.0))?;
+   let mut bar = b.raw_div();
+   b.style_div(&mut bar, |s| {
+      s.length(s.at.size[0], gpui_px(3.0));
+      s.length(s.at.size[1], gpui_px(px + 2.0));
+      s.float(s.at.flex_shrink, 0.0);
+      s.lengths(&s.at.corner_radii, gpui_px(2.0));
+      s.solid_background(b.theme.ember);
+   });
+   let row = b.push_div(b.h_row(8.0, false), bar);
+   Some(b.push_div(row, label))
+}
+
+/// The tab row shown when the native sidebar cannot host Ember's pages: plain
+/// labels, the chosen one in the text color over an Ember underline.
 fn tabs(b: &Builder, ui: &UiState) -> RawDiv {
-   let mut bar = b.h_row(8.0, false);
+   let mut bar = b.h_row(22.0, false);
    for tab in Tab::ALL.into_iter().filter(|tab| tab.shown()) {
-      let variant = if ui.tab == tab {
-         BtnVariant::Primary
-      } else {
-         BtnVariant::Secondary
+      let chosen = ui.tab == tab;
+      let color = if chosen { b.theme.text } else { b.theme.muted };
+      let Some(mut label) = b.text_line_weighted(tab.title(), color, 15.0, Some(600.0)) else {
+         // No styled text in this build: Mana's buttons still switch tabs.
+         let variant = if chosen {
+            BtnVariant::Primary
+         } else {
+            BtnVariant::Secondary
+         };
+         bar = b.push_button(
+            bar,
+            tab.id(),
+            tab.title(),
+            variant,
+            BtnSize::Small,
+            Action::SetTab(tab),
+         );
+         continue;
       };
-      bar = b.push_button(
-         bar,
-         tab.id(),
-         tab.title(),
-         variant,
-         BtnSize::Small,
-         Action::SetTab(tab),
-      );
+      b.style_div(&mut label, |s| {
+         s.length(s.at.padding[0], gpui_px(4.0));
+         s.length(s.at.padding[2], gpui_px(6.0));
+         s.length(s.at.border_widths[2], gpui_px(2.0));
+         let line = if chosen {
+            b.theme.ember
+         } else {
+            Theme::alpha(b.theme.ember, 0.0)
+         };
+         s.hsla(s.at.border_color, line);
+      });
+      bar = b.push_div(bar, b.clickable(label, Action::SetTab(tab)));
    }
    bar
 }

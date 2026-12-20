@@ -15,7 +15,7 @@
 //!
 //! If anything of element rules fails, a locator, a hook or a panic inside
 //! one, they are off for the rest of the run: every hook passes its calls on,
-//! and the theme's tokens and the rest of Sunbird carry on.
+//! and the theme's tokens and the rest of Ember carry on.
 
 /// A [`Hook`] whose detour hands its [`Call`] to `$run`.
 #[cfg(not(all(windows, target_arch = "x86_64")))]
@@ -450,7 +450,7 @@ fn tell(why: &str) {
    TOLD.call_once(|| {
       let body = format!("{why}. The theme's colors still apply.");
       let _ = std::thread::Builder::new().spawn(move || {
-         let notice = notices::Notice::plain("Sunbird", "Element rules are off", Some(&body));
+         let notice = notices::Notice::plain("Ember", "Element rules are off", Some(&body));
          notices::show_when_ready(notice, Duration::from_secs(30));
       });
    });
@@ -1053,7 +1053,7 @@ mod tests {
       let home =
          std::env::temp_dir().join(format!("sunbird-local-face-test-{}", std::process::id()));
       std::fs::create_dir_all(home.join("themes")).expect("themes folder");
-      let css = "@font-face { font-family: \"Sunbird Missing\"; src: url(\"fonts/missing.ttf\"); }
+      let css = "@font-face { font-family: \"Ember Missing\"; src: url(\"fonts/missing.ttf\"); }
                  @font-face { font-family: \"gg sans\"; src: local(\"sunbird missing\"); }
                  @font-face { font-family: \"gg sans mono\"; src: local(\"Menlo\"); }";
       let elements = Arc::new(ThemeSpec::parse_css(css).elements());

@@ -117,6 +117,7 @@ fn desktop() {
    logging();
    #[cfg(windows)]
    {
+      windows::set_app_id();
       windows::name_timezone();
       windows::restore_set_aside(&home());
    }
@@ -225,7 +226,7 @@ fn home() -> PathBuf {
          },
          PathBuf::from,
       );
-      data.join("sunbird")
+      data.join("ember")
    }
    #[cfg(target_os = "macos")]
    {
@@ -240,7 +241,7 @@ fn home() -> PathBuf {
          },
          PathBuf::from,
       );
-      data.join("sunbird")
+      data.join("ember")
    }
    #[cfg(all(
       unix,
@@ -274,7 +275,7 @@ fn home() -> PathBuf {
                .map_or_else(env::temp_dir, PathBuf::from)
                .join("DiscordPhoenix")
          })
-         .join("sunbird")
+         .join("ember")
    }
 }
 
@@ -410,7 +411,7 @@ mod windows {
       path::Path,
    };
 
-   /// The parts of Sunbird's home a user would miss.
+   /// The parts of Ember's home a user would miss.
    const KEPT: &[&str] = &[
       "plugins",
       "plugins.json",
@@ -420,7 +421,7 @@ mod windows {
       "launcher.conf",
    ];
 
-   /// Brings back what Sunbird saved in homes Discord set aside. Loaders that
+   /// Brings back what Ember saved in homes Discord set aside. Loaders that
    /// predate `<root>-PhoenixData` recreated `<root>\phoenix\sunbird` on each
    /// start, and Discord moved each one to `<data>.unmerged-<n>` on the next.
    /// Copies only what `home` lacks, newest first, out of each one after
@@ -445,7 +446,7 @@ mod windows {
                .strip_prefix(prefix)?
                .parse()
                .ok()?;
-            Some((n, entry.path().join("sunbird")))
+            Some((n, entry.path().join("ember")))
          })
          .filter(|(_, old)| old.is_dir())
          .collect();
@@ -460,7 +461,7 @@ mod windows {
             .iter()
             .try_for_each(|kept| copy_missing(&marked.join(kept), &home.join(kept)));
          match copied {
-            Ok(()) => log::info!("restored Sunbird's files from {}", marked.display()),
+            Ok(()) => log::info!("restored Ember's files from {}", marked.display()),
             Err(err) => {
                log::warn!("couldn't restore {}: {err}", marked.display());
                // Unmarked, so the next start tries again.
@@ -492,7 +493,7 @@ mod windows {
          let root = std::env::temp_dir().join(format!("sunbird-unmerged-{}", std::process::id()));
          let _ = fs::remove_dir_all(&root);
          let data = root.join("DiscordCanary-PhoenixData");
-         let home = data.join("sunbird");
+         let home = data.join("ember");
          fs::create_dir_all(home.join("plugins")).unwrap();
          fs::write(home.join("plugins/kept.wasm"), "live").unwrap();
          for (n, plugin) in [(1, "older.wasm"), (2, "newer.wasm")] {
@@ -519,10 +520,10 @@ mod windows {
          assert_eq!(read("plugins.json").as_deref(), Some("2"));
          assert_eq!(read("unclean-starts"), None);
          assert_eq!(read("plugins/removed.wasm"), None);
-         assert!(unmarkable.join("sunbird").is_dir());
+         assert!(unmarkable.join("ember").is_dir());
          for n in [1, 2] {
             let old = root.join(format!("DiscordCanary-PhoenixData.unmerged-{n}"));
-            assert!(!old.join("sunbird").exists());
+            assert!(!old.join("ember").exists());
             assert!(old.join("sunbird.restored").is_dir());
          }
          fs::remove_dir_all(&root).unwrap();
@@ -557,6 +558,38 @@ mod windows {
       ("Manitoba Standard Time", "America/Winnipeg"),
       ("Mid-Atlantic Standard Time", "Etc/GMT+2"),
    ];
+
+   #[link(name = "shell32")]
+   unsafe extern "system" {
+      fn SetCurrentProcessExplicitAppUserModelID(id: *const u16) -> i32;
+   }
+
+   /// The taskbar id of Discord's own shortcuts for this channel:
+   /// `com.squirrel.Discord.Discord` for `Discord.exe`,
+   /// `com.squirrel.DiscordCanary.DiscordCanary` for `DiscordCanary.exe`.
+   #[must_use]
+   pub fn app_id() -> String {
+      let channel = env::current_exe()
+         .ok()
+         .and_then(|exe| exe.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned))
+         .filter(|stem| stem.starts_with("Discord") && stem.chars().all(char::is_alphanumeric))
+         .unwrap_or_else(|| "Discord".to_owned());
+      format!("com.squirrel.{channel}.{channel}")
+   }
+
+   /// Gives Discord's windows the taskbar id its own shortcuts and Ember's
+   /// carry. Phoenix sets none, so Windows would group its window by the
+   /// executable's path, apart from a pinned Ember or Discord shortcut.
+   /// Runs before Discord's code creates a window.
+   pub fn set_app_id() {
+      let id = app_id();
+      let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+      // SAFETY: a NUL-terminated string that outlives the call, which copies it.
+      let result = unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
+      if result < 0 {
+         log::warn!("taskbar id {id}: HRESULT {result:#x}");
+      }
+   }
 
    /// Sets `TZ`, which Discord's clock reads first, for an [`UNNAMED`] zone.
    pub fn name_timezone() {
@@ -857,6 +890,14 @@ fn logging() {
                record.level(),
                record.args()
             );
+            // Ember: GUI Discord has no stderr, so `EMBER_LOG` names a file
+            // the lines are appended to as well.
+            if let Some(path) = env::var_os("EMBER_LOG")
+               && let Ok(mut file) =
+                  std::fs::OpenOptions::new().create(true).append(true).open(path)
+            {
+               let _ = writeln!(file, "[phoenix {}] {}", record.level(), record.args());
+            }
          }
       }
 

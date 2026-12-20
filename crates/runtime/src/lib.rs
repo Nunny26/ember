@@ -205,7 +205,7 @@ pub enum Error {
    NotUtf8 { url: String },
    #[error(transparent)]
    Fetch(#[from] fetch::FetchError),
-   #[error("update Sunbird to {version} first, the site's plugins need it")]
+   #[error("update Ember to {version} first, the site's plugins need it")]
    LoaderOutdated { version: String },
    #[error("{url}: SHA-256 {actual} is not the {expected} the repository lists")]
    HashMismatch {
@@ -959,7 +959,7 @@ pub fn cancel_restart(name: &str) {
 }
 
 /// Offers to restart Discord for the plugins changed since the last offer.
-/// Platforms call it when the user leaves Sunbird's settings.
+/// Platforms call it when the user leaves Ember's settings.
 pub fn offer_pending_restart() {
    let names = std::mem::take(
       &mut *RESTART_PENDING

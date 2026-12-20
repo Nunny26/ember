@@ -214,7 +214,7 @@ fn repositories(b: &Builder, added: &[Repo]) -> RawDiv {
       card,
       b.text_block(
          "Plugin Repositories",
-         "Sunbird does not review plugins from these. Install only from people you trust.",
+         "Ember does not review plugins from these. Install only from people you trust.",
       ),
    );
    for (index, repo) in added.iter().enumerate() {
@@ -292,7 +292,7 @@ fn item_card(b: &Builder, item: &Listed, installed: bool) -> RawDiv {
       },
       (compat, chip) => chip.or(compat),
    };
-   let text = super::plugins::card_text(b, &item.name, &desc, badge);
+   let text = super::plugins::card_text(b, &super::plugins::display_name(&item.name), &desc, badge);
 
    let variant = if installed {
       BtnVariant::Secondary

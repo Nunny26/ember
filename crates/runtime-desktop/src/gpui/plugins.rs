@@ -84,8 +84,8 @@ pub(super) fn render_tab(
 fn bulk_links(b: &Builder) -> RawDiv {
    let mut links = b.h_row(8.0, false);
    for (label, on, color) in [
-      ("Enable All", true, b.theme.positive),
-      ("Disable All", false, b.theme.danger),
+      ("Enable All", true, b.theme.ember),
+      ("Disable All", false, b.theme.muted),
    ] {
       if let Some(mut chip) = b.text_line_weighted(label, color, 13.0, Some(600.0)) {
          b.style_div(&mut chip, |s| {
@@ -99,7 +99,7 @@ fn bulk_links(b: &Builder) -> RawDiv {
    links
 }
 
-/// Shows Sunbird's plugins folder in the file manager. The opener waits for
+/// Shows Ember's plugins folder in the file manager. The opener waits for
 /// its child, so it runs off Discord's UI thread.
 pub(super) fn open_folder() {
    let Some(dir) = phoenix_runtime::state().map(phoenix_runtime::State::plugins_dir) else {
@@ -193,7 +193,7 @@ fn card(b: &Builder, plugin: &PluginInfo) -> RawDiv {
    } else {
       b.compat_badge(DesktopCompat::of(&plugin.name, &plugin.header.platform))
    };
-   let text = card_text(b, &plugin.name, &desc, badge);
+   let text = card_text(b, &display_name(&plugin.name), &desc, badge);
 
    let mut controls = b.h_row(8.0, false);
    let (svg, fallback, label) = if plugin.settings.is_empty() {
@@ -223,7 +223,37 @@ fn card(b: &Builder, plugin: &PluginInfo) -> RawDiv {
          ),
       );
    }
-   frame(b, text, controls)
+   frame_lit(b, text, controls, plugin.state.is_on())
+}
+
+/// `game-activity-toggle` as `Game Activity Toggle`, for card titles. Search
+/// and settings keep the plugin's own name.
+pub(super) fn display_name(name: &str) -> String {
+   // Names that are one word, or a brand, in their own spelling.
+   match name {
+      "fakenitro" => return "Fake Nitro".to_owned(),
+      "dearrow" => return "DeArrow".to_owned(),
+      "taptap" => return "TapTap".to_owned(),
+      _ => {},
+   }
+   name
+      .split(['-', '_'])
+      .filter(|word| !word.is_empty())
+      .map(|word| match word {
+         "nsfw" | "gif" | "dm" | "url" | "id" | "ui" => word.to_uppercase(),
+         "gifs" | "dms" | "urls" | "ids" => {
+            let (head, tail) = word.split_at(word.len() - 1);
+            format!("{}{tail}", head.to_uppercase())
+         },
+         _ => {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+               first.to_uppercase().chain(chars).collect::<String>()
+            })
+         },
+      })
+      .collect::<Vec<_>>()
+      .join(" ")
 }
 
 /// A card's name over its description, with `badge` under them.
@@ -260,12 +290,9 @@ pub(super) fn grid(
    const ALIGN_STRETCH: u8 = 6;
    let mut body = b.v_stack(10.0);
    let mut head = b.h_row(12.0, true);
-   if let Some(label) = b.text_line_weighted(
-      &format!("{title} ({})", cards.len()),
-      b.theme.text,
-      16.0,
-      Some(600.0),
-   ) {
+   if let Some(label) =
+      super::page::section_title(b, &format!("{title} ({})", cards.len()), b.theme.text, 16.0)
+   {
       head = b.push_div(head, label);
    }
    if let Some(end) = end {
@@ -290,7 +317,8 @@ pub(super) fn grid(
          let mut spacer = b.raw_div();
          b.style_div(&mut spacer, |s| {
             s.length(s.at.size[0], fraction(0.5));
-            s.float(s.at.flex_shrink, 0.0);
+            // Shrinks with the card by half the gap each, as a full row does.
+            s.float(s.at.flex_shrink, 1.0);
          });
          row = b.push_div(row, spacer);
       }
@@ -301,6 +329,12 @@ pub(super) fn grid(
 
 /// A half-width card: `body` on the left, `controls` on the right.
 pub(super) fn frame(b: &Builder, body: RawDiv, controls: RawDiv) -> RawDiv {
+   frame_lit(b, body, controls, false)
+}
+
+/// [`frame`], with an Ember top edge and a warm tint while `lit`, as a plugin
+/// that is on shows.
+pub(super) fn frame_lit(b: &Builder, body: RawDiv, controls: RawDiv, lit: bool) -> RawDiv {
    const ALIGN_START: u8 = 2;
    const JUSTIFY_SPACE_BETWEEN: u8 = 6;
    let mut card = chain(b.sym.div_flex, b.raw_div());
@@ -311,10 +345,20 @@ pub(super) fn frame(b: &Builder, body: RawDiv, controls: RawDiv) -> RawDiv {
       s.lengths(&s.at.border_widths, gpui_px(1.0));
       s.lengths(&s.at.corner_radii, gpui_px(10.0));
       s.lengths(&s.at.padding, gpui_px(14.0));
-      s.hsla(s.at.border_color, Theme::alpha(b.theme.border, 0.24));
-      // A faint tint of the text color lifts the card off whatever the theme
-      // paints behind it, where a solid surface gray clashed with dark themes.
-      s.solid_background(Theme::alpha(b.theme.text, 0.03));
+      if lit {
+         // GPUI has one border color, so the edge is the top border drawn
+         // thicker, and the other sides take the orange faintly.
+         s.length(s.at.border_widths[0], gpui_px(3.0));
+         s.length(s.at.padding[0], gpui_px(12.0));
+         s.hsla(s.at.border_color, Theme::alpha(b.theme.ember, 0.55));
+         s.solid_background(Theme::alpha(b.theme.ember, 0.05));
+      } else {
+         s.hsla(s.at.border_color, Theme::alpha(b.theme.border, 0.24));
+         // A faint tint of the text color lifts the card off whatever the
+         // theme paints behind it, where a solid surface gray clashed with
+         // dark themes.
+         s.solid_background(Theme::alpha(b.theme.text, 0.03));
+      }
       s.length(s.at.size[0], fraction(0.5));
       // Flex items keep their content's width unless allowed below it, which
       // pushed the pair past the page and the text past the controls.

@@ -555,11 +555,11 @@ impl Tab {
 
    pub(crate) const fn title(self) -> &'static str {
       match self {
-         Self::General => "Sunbird",
+         Self::General => "Ember",
          Self::Plugins => "Plugins",
          Self::Themes => "Themes",
          Self::Catalog => "Plugin Catalog",
-         Self::Updater => "Updater",
+         Self::Updater => "About",
       }
    }
 
@@ -614,10 +614,6 @@ struct UiState {
    #[cfg(any(windows, target_os = "linux"))]
    manifest_open:       bool,
 }
-
-/// The release this build belongs to. `update::VERSION` is the build stamp
-/// the site compares, which reads as noise in the header.
-const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 /// Whether the catalog lists the plugins that are already installed.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -674,17 +670,13 @@ enum Action {
    ToggleStaff,
    ToggleDeveloperMode,
    SetStartupSetting(fn(&mut crate::config::LauncherConfig, bool)),
-   /// The Prerelease Channel switch, which `channel_gate` may hold back.
-   SetPrerelease,
-   ChannelStep(ChannelStep),
    ReloadAll,
    SetAllPlugins(bool),
    OpenDevTools,
-   JoinServer,
-   CheckUpdates,
-   ApplyUpdates,
    RestartSunbird,
    RestartWithoutPlugins,
+   CheckEmberUpdate,
+   RestartToUpdate,
    #[cfg(any(windows, target_os = "linux"))]
    DiscordUpdate(DiscordStep),
    RefreshCatalog,
@@ -711,13 +703,6 @@ enum Action {
    OpenPluginsFolder,
    /// A native `Select`'s options, picked by index.
    Choose(Vec<Self>),
-}
-
-/// What the channel switch's prompt buttons do.
-#[derive(Clone, Copy)]
-enum ChannelStep {
-   Download,
-   Cancel,
 }
 
 /// What the Discord row's button does.
@@ -788,15 +773,6 @@ unsafe fn switch_callback(
             // Discord's UI thread.
             std::thread::spawn(crate::config::save_or_report);
             // The channel switch shows a restart row once it differs.
-            crate::settings::refresh();
-         },
-         Action::SetPrerelease => {
-            crate::channel_gate::request(if on {
-               phoenix_runtime::update::Channel::Prerelease
-            } else {
-               phoenix_runtime::update::Channel::Stable
-            });
-            // Redrawn either way, so a held-back switch shows off again.
             crate::settings::refresh();
          },
          Action::TogglePlugin(name) => phoenix_runtime::set_enabled(&name, on),
@@ -898,16 +874,9 @@ fn run(action: Action, window: *mut c_void, app: *mut c_void) {
          Action::ReloadAll => phoenix_runtime::reload_all(),
          Action::SetAllPlugins(on) => set_all_plugins(on),
          Action::OpenDevTools => phoenix_ui_desktop::open_devtools(),
-         Action::JoinServer => {
-            if let Err(err) = phoenix_ui_desktop::open_url(general::SERVER_INVITE) {
-               log::warn!("sunbird: open invite: {err}");
-            }
-         },
-         Action::ChannelStep(ChannelStep::Download) => crate::channel_gate::download(),
-         Action::ChannelStep(ChannelStep::Cancel) => crate::channel_gate::cancel(),
-         Action::CheckUpdates => update::check_now(),
-         Action::ApplyUpdates => update::apply(),
          Action::RestartSunbird => crate::restart_after_update(),
+         Action::CheckEmberUpdate => crate::ember_update::check_now(),
+         Action::RestartToUpdate => crate::ember_update::restart(),
          // Restarting exits the process, so it runs off Discord's UI thread.
          Action::RestartWithoutPlugins => {
             std::thread::spawn(crate::safe_mode::restart_without_plugins);
@@ -996,7 +965,7 @@ fn confirm_repository(text: String) {
    let close_id = Arc::clone(&page_id);
    let body = format!(
       "Plugins from {text} run inside Discord as you: they can read your messages, send messages \
-       and change your account. Sunbird does not review them.\n\nAdd it only if you trust whoever \
+       and change your account. Ember does not review them.\n\nAdd it only if you trust whoever \
        runs it."
    );
    let id = crate::modal::open_page(PageModalSpec {
@@ -1441,7 +1410,7 @@ impl Builder {
       const BAR_PX: f32 = 6.0;
       let pal = crate::mana_theme::sunbird_palette();
       let track = crate::mana_theme::color_to_hsla(pal.border, Some(0.35));
-      let fill = crate::mana_theme::color_to_hsla(pal.accent, None);
+      let fill = chrome::EMBER;
       let mut bar = self.raw_div();
       self.style_div(&mut bar, |s| {
          s.length(s.at.size[0], W_FULL);
@@ -2472,7 +2441,7 @@ pub fn locate_select(ix: &crate::located::LazyIndex<'_>) {
    let found = match located {
       Ok(found) => found,
       Err(err) => {
-         log::warn!("desktop gpui: {err}, selects stay Sunbird's");
+         log::warn!("desktop gpui: {err}, selects stay Ember's");
          return;
       },
    };
@@ -2958,7 +2927,7 @@ pub fn decorate_label(slot: *mut RawAnyElement, start: &[Piece], end: &[Piece], 
 }
 
 // ---------------------------------------------------------------------------
-// Sunbird Categorized Native GPUI Settings Page
+// Ember Categorized Native GPUI Settings Page
 // ---------------------------------------------------------------------------
 
 const DESKTOP_PARTIAL: &[&str] = &["hide-composer-buttons", "reviewdb"];
@@ -3003,7 +2972,7 @@ impl DesktopCompat {
    }
 }
 
-/// Draws the Sunbird page into `sret`. `window` and `app` are the settings
+/// Draws the Ember page into `sret`. `window` and `app` are the settings
 /// section's, which the search box's `TextInput` is built with.
 pub fn render_sunbird_page(
    sret: *mut RawAnyElement,

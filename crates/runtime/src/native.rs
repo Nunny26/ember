@@ -1,6 +1,6 @@
 //! `phoenix.native.load` and `call`: a plugin's own native library.
 //!
-//! The library runs with everything Sunbird reaches, so a plugin declaring
+//! The library runs with everything Ember reaches, so a plugin declaring
 //! `native` gets it only after the user accepts it in a dialog, and keeps it
 //! until it is uninstalled or installed again. An update that loads a library
 //! the user hasn't accepted asks again.
@@ -66,7 +66,7 @@ use crate::{
 pub const ABI_VERSION: u32 = 1;
 
 /// What `sunbird_native_init` receives. `context` goes back into `hook` and
-/// `unhook`, so Sunbird knows which plugin's library hooked what.
+/// `unhook`, so Ember knows which plugin's library hooked what.
 #[repr(C)]
 pub struct Api {
    pub version:       u32,
@@ -74,7 +74,7 @@ pub struct Api {
    /// Logs `text` (UTF-8, `len` bytes) as the plugin: 0 error, 1 warn, 2 info,
    /// 3 debug.
    pub log:           unsafe extern "C" fn(context: usize, level: u32, text: *const u8, len: usize),
-   /// Hooks `target` with Sunbird's own `ShadowHook`, which refuses a second
+   /// Hooks `target` with Ember's own `ShadowHook`, which refuses a second
    /// hook on one function. The original's entry lands in `original` before
    /// the jump is written, so `original` stays valid while hooked. Returns 0
    /// on success. Every hook comes off when the plugin unloads.
@@ -87,7 +87,7 @@ pub struct Api {
    /// Removes the hook on `target`. Returns 0 on success.
    pub unhook:        unsafe extern "C" fn(context: usize, target: *mut c_void) -> i32,
    /// Answers `what` (UTF-8, `len` bytes) through `reply`, as [`Call`] does.
-   /// Returns 0 when it knows `what`. `home` is Sunbird's home folder, and on
+   /// Returns 0 when it knows `what`. `home` is Ember's home folder, and on
    /// Desktop `draw-hooked` is `true` once [`Api::observe_draw`] callbacks
    /// run.
    pub query: unsafe extern "C" fn(
@@ -151,7 +151,7 @@ pub struct Api {
    /// (`drawing != 0`), or why it stopped (`reason`, UTF-8, `len` bytes, may
    /// be null). While no library draws there, a theme with a background
    /// shader shows its surfaces opaque, so Discord never turns see-through.
-   /// Sunbird forgets it on unload. Builds without it answer nothing to
+   /// Ember forgets it on unload. Builds without it answer nothing to
    /// `query("backdrop")`, so ask that before reading this field. Returns 0
    /// on success.
    pub backdrop:
@@ -234,7 +234,7 @@ static RAN_LAST: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap
 static STARTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Whether this run already offered a restart.
 static RESTART_OFFERED: AtomicBool = AtomicBool::new(false);
-/// Sunbird's home, for [`load_early`], which runs before the runtime starts.
+/// Ember's home, for [`load_early`], which runs before the runtime starts.
 static HOME: OnceLock<PathBuf> = OnceLock::new();
 /// Draw callbacks by library id. Read on every frame, written rarely.
 static DRAWS: RwLock<Vec<(usize, DrawCallback)>> = RwLock::new(Vec::new());
@@ -458,7 +458,7 @@ fn ask(plugin: &str, library: Option<&str>) {
       };
       let message = format!(
          "{opening} Native code can do anything Discord can: read your messages and token, act as \
-          you, and run programs on this device. Sunbird cannot check or limit it. Allow it only \
+          you, and run programs on this device. Ember cannot check or limit it. Allow it only \
           if you trust whoever made {plugin}."
       );
       let picked = platform.choose(Some(&title), Some(&message), &[
@@ -677,7 +677,7 @@ const fn api(id: usize) -> Api {
 
 /// Whether a live library draws behind Discord's window. A library that
 /// never said, from before [`Api::backdrop`], counts as drawing while it has
-/// a draw callback, as Sunbird trusted it before.
+/// a draw callback, as Ember trusted it before.
 #[must_use]
 pub fn backdrop() -> Backdrop {
    let drawn = DRAWS
@@ -883,7 +883,7 @@ const fn shared_index() -> usize {
 }
 
 /// What native libraries saved with [`Api::cache`], for one build of the host
-/// binary, in `native-locators.json` under Sunbird's home.
+/// binary, in `native-locators.json` under Ember's home.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Saved {
    /// The host binary's path, size and modification time.

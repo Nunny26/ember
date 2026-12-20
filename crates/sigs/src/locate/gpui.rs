@@ -493,7 +493,11 @@ pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
 /// description and `on_change` and turn it into a `Div`, in that order.
 /// 2.0.101557 moved the Developer Mode row to a new component that builds no
 /// `Switch`.
-const SWITCH_ROWS: [&[u8]; 2] = [b"set-devmode", b"system-start-minimized"];
+// 2.0.101989 builds the Developer Mode and start-minimized rows through a
+// shared declarative row, so an accessibility row with a description that
+// still calls `Switch::new` itself comes last.
+const SWITCH_ROWS: [&[u8]; 3] =
+   [b"set-devmode", b"system-start-minimized", b"a11y-image-descriptions"];
 
 /// The first of [`SWITCH_ROWS`] that builds a `Switch`.
 fn first_switch_row(ix: &Index<'_>) -> Found<SwitchRow> {

@@ -49,7 +49,7 @@ const ARCH: &str = if cfg!(target_arch = "aarch64") {
 } else {
    "x64"
 };
-/// Discord's own release channels, kept apart from Sunbird's.
+/// Discord's own release channels, kept apart from Ember's.
 const CHANNELS: [&str; 4] = ["development", "canary", "ptb", "stable"];
 const CHUNK: u64 = 4 << 20;
 const TRIES: u32 = 3;
@@ -62,7 +62,7 @@ pub struct Build {
 
 /// Why a build is offered.
 pub enum Source {
-   /// The channel's `discord.json` pins it, so Sunbird is tested with it.
+   /// The channel's `discord.json` pins it, so Ember is tested with it.
    Pinned,
    /// The newest on this Discord channel.
    Latest(&'static str),

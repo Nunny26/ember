@@ -488,7 +488,7 @@ pub fn hooked() -> bool {
    INSTALLED.get().is_some()
 }
 
-/// Whether responses pass through Sunbird, which response rewrites need.
+/// Whether responses pass through Ember, which response rewrites need.
 pub fn rewrites_responses() -> bool {
    INSTALLED.get().is_some_and(|installed| installed.poll.is_some())
 }
@@ -1494,7 +1494,7 @@ fn redirect_to_synthetic(req: &mut HostRequest<'_>, status: u16, body: Vec<u8>) 
 
 /// A loopback listener that answers every request the way Discord's API answers
 /// an unknown path, or once with a response an `onRequest` hook registered, so
-/// a request Sunbird answers itself still gets a response from Discord's
+/// a request Ember answers itself still gets a response from Discord's
 /// transport without leaving the machine. Requests carry the session's
 /// `authorization` header, so they are read only to find their end and never
 /// kept.

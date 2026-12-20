@@ -203,7 +203,7 @@ pub enum State {
 /// Tells the launchers that this loader downloads the pin by itself
 /// ([`offer_on_start`]), so they may keep it while Discord is older than the
 /// pin. An older loader asks only once, so a launcher holding it after that
-/// answer would never update Sunbird again.
+/// answer would never update Ember again.
 #[used]
 static FETCHES_DISCORD: &str = "sunbird-fetches-discord;";
 
@@ -333,6 +333,10 @@ pub fn check() {
 /// back until it is staged, and otherwise offers it once per pinned build.
 /// True when it is downloadable, so no other notice needs to point at it.
 pub fn offer_on_start() -> bool {
+   // Ember runs Discord's own channel install, whose updater picks builds.
+   if channel_install() {
+      return false;
+   }
    let Some(state) = check_here() else {
       return true;
    };
@@ -404,7 +408,7 @@ fn pinned() -> Result<State, String> {
    Ok(State::Available(Distro::pinned(pinned_distro, None)))
 }
 
-/// Whether Sunbird can download Discord here: on Linux only into a folder
+/// Whether Ember can download Discord here: on Linux only into a folder
 /// `scripts/install-discord.sh` made.
 #[must_use]
 pub fn can_download() -> bool {
@@ -625,7 +629,7 @@ fn fetch_pinned_entry() -> Result<Option<ManifestEntry>, String> {
       return Ok(None);
    };
    Ok(Some(ManifestEntry {
-      label:   format!("Pinned {} (Sunbird supported)", distro.version),
+      label:   format!("Pinned {} (Ember supported)", distro.version),
       channel: "pinned".to_owned(),
       version: distro.version,
       url:     distro.url,
@@ -830,7 +834,7 @@ fn staging() -> Result<PathBuf, String> {
    }
    std::env::var_os("LOCALAPPDATA")
       .filter(|dir| !dir.is_empty())
-      .map(|dir| PathBuf::from(dir).join("Sunbird").join("discord"))
+      .map(|dir| PathBuf::from(dir).join("Ember").join("discord"))
       .ok_or_else(|| "LOCALAPPDATA is unset".to_owned())
 }
 
@@ -839,7 +843,7 @@ fn staging() -> Result<PathBuf, String> {
 #[cfg(target_os = "linux")]
 fn staging() -> Result<PathBuf, String> {
    let root = managed_root()
-      .ok_or("Sunbird can only update a Discord installed with install-discord.sh")?;
+      .ok_or("Ember can only update a Discord installed with install-discord.sh")?;
    let mut dir = root.into_os_string();
    dir.push(".update");
    Ok(PathBuf::from(dir))
@@ -985,7 +989,7 @@ pub fn describe(state: &State) -> (String, Option<f32>) {
    match state {
       State::Unchecked | State::Checking => {
          (
-            "Checking for the Discord build Sunbird supports...".to_owned(),
+            "Checking for the Discord build Ember supports...".to_owned(),
             None,
          )
       },
@@ -995,7 +999,7 @@ pub fn describe(state: &State) -> (String, Option<f32>) {
       State::Unmanaged => {
          (
             format!(
-               "{summary} Sunbird updates Discord when it was installed with `curl -fsSL \
+               "{summary} Ember updates Discord when it was installed with `curl -fsSL \
                 https://assets.sunbird.tools/plugins/install-discord.sh | sh`. An AppImage \
                 can't be updated in place."
             )
@@ -1008,7 +1012,7 @@ pub fn describe(state: &State) -> (String, Option<f32>) {
       State::ChannelInstall => {
          (
             format!(
-               "{summary} Discord's own updater picks this install's builds, so Sunbird can't \
+               "{summary} Discord's own updater picks this install's builds, so Ember can't \
                 keep it on one it has tested."
             )
                .trim_start()

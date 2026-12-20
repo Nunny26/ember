@@ -133,14 +133,14 @@ impl DesktopHost for Host {
    }
 
    /// `$SUNBIRD`, which `sunbird-macos.sh` sets in the copy's
-   /// `LSEnvironment`, else where it installs `Sunbird.app`.
+   /// `LSEnvironment`, else where it installs `Ember.app`.
    fn launcher() -> Option<PathBuf> {
       let home = std::env::var_os("HOME").map(PathBuf::from);
       std::env::var_os("SUNBIRD")
          .map(PathBuf::from)
          .into_iter()
-         .chain([PathBuf::from("/Applications/Sunbird.app")])
-         .chain(home.map(|home| home.join("Applications/Sunbird.app")))
+         .chain([PathBuf::from("/Applications/Ember.app")])
+         .chain(home.map(|home| home.join("Applications/Ember.app")))
          .find(|app| app.join("Contents/MacOS/sunbird").is_file())
    }
 
@@ -155,7 +155,7 @@ impl DesktopHost for Host {
          };
       }
       let app =
-         Self::launcher().ok_or_else(|| platform("Sunbird.app is not installed".to_owned()))?;
+         Self::launcher().ok_or_else(|| platform("Ember.app is not installed".to_owned()))?;
       let plist = format!(
          "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST \
           1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist \
@@ -553,19 +553,19 @@ fn start_status_item() {
          class(c"NSImage"),
          sel(c"imageWithSystemSymbolName:accessibilityDescription:"),
          ns_string("bird"),
-         ns_string("Sunbird"),
+         ns_string("Ember"),
       );
       if image.is_null() {
-         send_id(button, sel(c"setTitle:"), ns_string("Sunbird"));
+         send_id(button, sel(c"setTitle:"), ns_string("Ember"));
       } else {
          send_id(button, sel(c"setImage:"), image);
       }
-      send_id(button, sel(c"setToolTip:"), ns_string("Sunbird"));
+      send_id(button, sel(c"setToolTip:"), ns_string("Ember"));
 
       let menu = send_id(
          send(class(c"NSMenu"), sel(c"alloc")),
          sel(c"initWithTitle:"),
-         ns_string("Sunbird"),
+         ns_string("Ember"),
       );
       for (at, entry) in TrayAction::MENU.iter().enumerate() {
          let menu_item = entry.map_or_else(
@@ -602,7 +602,7 @@ struct Shortcut {
    run:       fn(),
 }
 
-/// Sunbird's shortcuts while Discord is focused: Command-Shift-X opens its
+/// Ember's shortcuts while Discord is focused: Command-Shift-X opens its
 /// `DevTools`, which Discord leaves free. Matched by physical key code so
 /// non-Latin layouts (Russian, Greek, etc.) trigger the same key.
 const KVK_ANSI_X: u16 = 0x07;

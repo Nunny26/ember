@@ -22,6 +22,7 @@ members  = [
   "crates/wire",
 ]
 resolver = "3"
+exclude  = [ "vendor" ]
 
 [workspace.package]
 edition = "2024"
@@ -110,3 +111,6 @@ strip         = "debuginfo"
 [profile.wasm]
 inherits = "release"
 strip    = false
+
+[patch."https://github.com/sunbird-tools/sunhook"]
+sunhook-sys = { path = "vendor/sunhook/rust/sunhook-sys" }

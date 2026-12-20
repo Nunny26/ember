@@ -1,5 +1,5 @@
-//! Installs the Discord build that Sunbird's Updater tab downloaded and
-//! unpacked into `%LOCALAPPDATA%\Sunbird\discord\<version>` (or `manual` for
+//! Installs the Discord build that Ember's Updater tab downloaded and
+//! unpacked into `%LOCALAPPDATA%\Ember\discord\<version>` (or `manual` for
 //! an explicit developer manifest install)
 //! (`crates/runtime-desktop/src/discord_update.rs`), while Discord is closed.
 //! Normal pinned updates never downgrade a newer Discord; an explicit `manual`
@@ -102,7 +102,7 @@ fn channel_build(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Phoenix's data folder for `app`, which holds `store/<account>` and
-/// Sunbird's home: the channel install's, else the official installer's
+/// Ember's home: the channel install's, else the official installer's
 /// `%LOCALAPPDATA%\DiscordPhoenix`.
 pub fn data_dir(local: &Path, app: &Path) -> PathBuf {
    crate::channel::data_dir(app).unwrap_or_else(|| local.join("DiscordPhoenix"))
@@ -261,7 +261,7 @@ pub fn carry_login() -> misstep::Result<()> {
       if err.raw_os_error() == Some(ERROR_NOT_FOUND) {
          return Ok(());
       }
-      misstep::bail!("Sunbird couldn't read Discord's saved login: {err}");
+      misstep::bail!("Ember couldn't read Discord's saved login: {err}");
    }
    // SAFETY: CredEnumerateW returned `count` credential pointers at `list`.
    let credentials = unsafe { slice::from_raw_parts(list, count as usize) };
@@ -306,7 +306,7 @@ pub fn carry_login() -> misstep::Result<()> {
    unsafe { CredFree(list.cast()) };
    result.map_err(|err| {
       misstep::report!(
-         "Sunbird installed the Discord update but couldn't carry over your login, so Discord may \
+         "Ember installed the Discord update but couldn't carry over your login, so Discord may \
           ask you to sign in again: {err}"
       )
    })
@@ -385,12 +385,12 @@ fn swap(staged: &Path, app: &Path) -> misstep::Result<()> {
       }
       if !stuck.is_empty() {
          misstep::bail!(
-            "Sunbird couldn't install the Discord update ({err}) or put these files back, so \
+            "Ember couldn't install the Discord update ({err}) or put these files back, so \
              reinstall Discord: {}",
             stuck.join(", ")
          );
       }
-      misstep::bail!("Sunbird couldn't install the Discord update: {err}");
+      misstep::bail!("Ember couldn't install the Discord update: {err}");
    }
    // A helper Discord left running keeps its old copy until it exits.
    for old in moved.into_iter().filter_map(|(_, _, old)| old) {

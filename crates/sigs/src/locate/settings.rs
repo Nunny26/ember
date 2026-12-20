@@ -354,9 +354,15 @@ pub enum SectionArgs {
 pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
    const HEAD: usize = 96;
 
+   // 2.0.101989 dropped the Privacy, Notifications and System pages' loading
+   // ids. The Family Center page's still sits in the same function.
    let func = ix
       .literal(b"privacy-loading")
-      .one("settings page loading ids load")?;
+      .one("settings page loading ids load")
+      .or_else(|_| {
+         ix.literal(b"family-center-loading")
+            .one("settings page loading ids load")
+      })?;
    // The hidden return pointer takes the first argument register on x86-64
    // and x8 on arm64, so `self` arrives second or first.
    let this = ix.isa.slot_arg(0).ok_or("no self register")?;
@@ -539,14 +545,20 @@ pub fn settings_sidebar_group(ix: &Index<'_>, rows: &SidebarRows) -> Found<Sideb
       after,
       kind,
       separator,
+      // Ember's flame, then the first of each page's names this build has.
       icons: [
-         "Settings",
-         "PuzzlePiece",
-         "PaintPalette",
-         "Globe",
-         "Download",
+         &["Fire", "Flame", "Settings"][..],
+         &["PuzzlePiece"],
+         &["PaintPalette"],
+         &["Compass", "Globe", "Shop"],
+         &["CircleInformation", "CircleInfo", "Download"],
       ]
-      .map(|name| mana_icon(ix, name).unwrap_or(rows.gear)),
+      .map(|names| {
+         names
+            .iter()
+            .find_map(|name| mana_icon(ix, name).ok())
+            .unwrap_or(rows.gear)
+      }),
       list: offset,
    })
 }
@@ -1099,7 +1111,14 @@ pub fn settings_page_changed(ix: &Index<'_>, page_offset: usize) -> Found<usize>
                .filter(|&(_, callee)| callee == handler.start)
                .any(|(site, _)| {
                   let call = steps.partition_point(|step| step.at < site);
-                  steps[call.saturating_sub(REACH)..call].iter().any(stores)
+                  // 2.0.101989 stores the page in a setter it calls first.
+                  steps[call.saturating_sub(REACH)..call].iter().any(|step| {
+                     stores(step)
+                        || matches!(step.op, Op::Call(callee) if callee != handler.start
+                           && ix.func(callee).is_ok_and(|func| {
+                              func.size() <= SPLIT_SETTER && func.steps().iter().any(stores)
+                           }))
+                  })
                })
          });
          setters.count() >= SETTERS
@@ -1108,6 +1127,9 @@ pub fn settings_page_changed(ix: &Index<'_>, page_offset: usize) -> Found<usize>
       .collect::<Vec<_>>();
    one("settings page-changed handler", &found)
 }
+
+/// How long 2.0.101989's split-off page store runs (410 bytes there).
+const SPLIT_SETTER: usize = 0x400;
 
 /// Discord's page setter and the select a sidebar row runs before it.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -1156,6 +1178,12 @@ pub fn settings_page_select(
       .collect::<Vec<_>>();
    setters.sort_unstable();
    setters.dedup();
+   // 2.0.101989 splits the setter: a store every row click runs, with the
+   // caller comparing the page itself, and a setter that opens with that
+   // store and then runs the handler.
+   if setters.is_empty() {
+      return split_page_select(ix, offset, changed, HEAD);
+   }
    // 2498 has a second setter, which stores the page and runs the handler
    // alone, and nothing gates it on a select.
    let mut gated = Vec::new();
@@ -1171,6 +1199,43 @@ pub fn settings_page_select(
       setter,
       select: only(selects, "settings page select")?,
    })
+}
+
+/// [`settings_page_select`] on 2.0.101989: the setter is the one caller of
+/// `changed` whose first calls include the page store, which is the select.
+fn split_page_select(
+   ix: &Index<'_>,
+   offset: isize,
+   changed: usize,
+   head: usize,
+) -> Found<PageSelect> {
+   let stores_page = |callee: usize| {
+      ix.func(callee).is_ok_and(|func| {
+         func.size() <= SPLIT_SETTER
+            && func.steps().iter().any(|step| {
+               matches!(step.op, Op::Store { offset: at, size: 1, .. } if at == offset)
+            })
+      })
+   };
+   let mut found = ix
+      .func(changed)?
+      .callers()
+      .iter()
+      .filter_map(|func| {
+         func.flat_steps().iter().take(head).find_map(|step| match step.op {
+            Op::Call(callee) if callee != changed && stores_page(callee) => {
+               Some((func.start, callee))
+            },
+            _ => None,
+         })
+      })
+      .collect::<Vec<_>>();
+   found.sort_unstable();
+   found.dedup();
+   match found[..] {
+      [(setter, select)] => Ok(PageSelect { setter, select }),
+      _ => Err(format!("split settings page setter matched {} times", found.len())),
+   }
 }
 
 /// The calls `setter`'s callers make right before calling it, within `reach`

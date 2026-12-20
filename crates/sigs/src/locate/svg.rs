@@ -68,6 +68,23 @@ pub fn svg_builders(ix: &Index<'_>) -> Found<SvgBuilders> {
       .filter_map(|(site, _)| Some((ix.function(site)?, site)))
       .collect::<Vec<_>>();
    draws.dedup_by_key(|(func, _)| func.start);
+   // 2.0.101989 also loads the path into a table elsewhere. `Svg::path`
+   // takes it third, after its return slot and the `Svg`.
+   if draws.len() > 1 {
+      let as_path = |func: &Func<'_>, load: usize| {
+         func.steps().iter().any(|step| {
+            step.at == load && matches!(step.op, Op::Addr { reg, .. } if reg == size_arg)
+         })
+      };
+      let paths = draws
+         .iter()
+         .filter(|(func, load)| as_path(func, *load))
+         .cloned()
+         .collect::<Vec<_>>();
+      if !paths.is_empty() {
+         draws = paths;
+      }
+   }
    let (func, load) = one("bundled SVG draw", &draws)?;
    // macOS arm64 sets up a call's return slot and arguments in outlined stubs,
    // so a stub can be the first call after the path load.
@@ -171,7 +188,8 @@ pub fn asset_load(ix: &Index<'_>) -> Found<usize> {
          .filter(|_| (3..=200).contains(&len) && index < 100_000)?;
       path
          .iter()
-         .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(byte))
+         // 2.0.101989 bundles paths like `modules/conjure:home/images/`.
+         .all(|byte| byte.is_ascii_alphanumeric() || b"/._-:".contains(byte))
          .then_some(())
    };
    let mut slots = ix

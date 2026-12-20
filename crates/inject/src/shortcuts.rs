@@ -3,7 +3,7 @@
 //!
 //! Discord's own shortcuts are pointed at the launcher too. Pinning Discord's
 //! window copies its Start Menu shortcut, so once Discord crashed or quit,
-//! that pin and the Start Menu entry would start it without Sunbird, at the
+//! that pin and the Start Menu entry would start it without Ember, at the
 //! access gate.
 
 use std::{
@@ -49,6 +49,11 @@ const FOLDER_USER_PINNED: Guid = Guid::new(0x9E39_95AB_1F9C_4F13_B827_48B2_4B6C_
 const SHELL_LINK: Guid = Guid::new(0x0002_1401_0000_0000_C000_0000_0000_0046);
 const ISHELL_LINK_W: Guid = Guid::new(0x0002_14F9_0000_0000_C000_0000_0000_0046);
 const IPERSIST_FILE: Guid = Guid::new(0x0000_010B_0000_0000_C000_0000_0000_0046);
+const IPROPERTY_STORE: Guid = Guid::new(0x886D_8EEB_8CF2_4446_8D02_CDBA_1DBD_CF99);
+/// `PKEY_AppUserModel_ID`'s format id. Its property id is 5.
+const APP_USER_MODEL: Guid = Guid::new(0x9F4C_2855_9F79_4B39_A8D0_E1D4_2DE1_D5F3);
+/// `VT_LPWSTR`.
+const VT_LPWSTR: u16 = 31;
 
 const APARTMENT_THREADED: u32 = 2;
 const INPROC_SERVER: u32 = 1;
@@ -77,6 +82,31 @@ struct ShellLink {
 }
 
 /// `IPersistFile`'s vtable up to `Save`.
+/// `IPropertyStore`'s vtable.
+#[repr(C)]
+struct PropertyStore {
+   _unknown:  [usize; 3],
+   _get:      [usize; 3],
+   set_value: unsafe extern "system" fn(*mut c_void, *const PropertyKey, *const PropVariant) -> i32,
+   commit:    unsafe extern "system" fn(*mut c_void) -> i32,
+}
+
+/// `PROPERTYKEY`.
+#[repr(C)]
+struct PropertyKey {
+   format:   Guid,
+   property: u32,
+}
+
+/// A `PROPVARIANT` holding a `VT_LPWSTR`, padded to its 24 bytes on 64-bit.
+#[repr(C)]
+struct PropVariant {
+   kind:      u16,
+   _reserved: [u16; 3],
+   text:      *const u16,
+   _rest:     usize,
+}
+
 #[repr(C)]
 struct PersistFile {
    _unknown: [usize; 5],
@@ -185,12 +215,59 @@ fn new_link() -> misstep::Result<(Com, Com)> {
    Ok((link, Com(raw)))
 }
 
+/// Discord's taskbar id for `app`'s channel: the one `phoenix.dll` gives
+/// Discord's windows (`crates/loader`), and Discord's own shortcuts carry.
+/// A shortcut with another id, or none, shows as a second program.
+pub fn app_id(app: &Path) -> String {
+   let channel = crate::discord::client(app)
+      .and_then(|exe| exe.file_stem().and_then(OsStr::to_str).map(str::to_owned))
+      .filter(|stem| stem.starts_with("Discord") && stem.chars().all(char::is_alphanumeric))
+      .unwrap_or_else(|| "Discord".to_owned());
+   format!("com.squirrel.{channel}.{channel}")
+}
+
+/// Stamps the shell link `link` with the taskbar id `id`, saved with it.
+fn set_app_id(link: &Com, id: &str) -> misstep::Result<()> {
+   let mut raw = ptr::null_mut();
+   // SAFETY: a live `IShellLinkW`, which every shell link answers
+   // `IPropertyStore` for.
+   check(
+      unsafe {
+         (link.vtable::<ShellLink>().query_interface)(link.0, &IPROPERTY_STORE, &raw mut raw)
+      },
+      "QueryInterface(IPropertyStore)",
+   )?;
+   let store = Com(raw);
+   let id = wide(id);
+   let key = PropertyKey {
+      format:   APP_USER_MODEL,
+      property: 5,
+   };
+   let value = PropVariant {
+      kind:      VT_LPWSTR,
+      _reserved: [0; 3],
+      text:      id.as_ptr(),
+      _rest:     0,
+   };
+   // SAFETY: a live `IPropertyStore`, and a key and string value that outlive
+   // the calls; the store copies the value.
+   check(
+      unsafe {
+         (store.vtable::<PropertyStore>().set_value)(store.0, &raw const key, &raw const value)
+      },
+      "SetValue(AppUserModel.ID)",
+   )?;
+   // SAFETY: a live `IPropertyStore`.
+   check(unsafe { (store.vtable::<PropertyStore>().commit)(store.0) }, "Commit")
+}
+
 fn create(
    shortcut: &Path,
    target: &Path,
    args: &str,
    description: &str,
    icon: &Path,
+   id: &str,
 ) -> misstep::Result<()> {
    let (link, file) = new_link()?;
    let shell = link.vtable::<ShellLink>();
@@ -209,6 +286,7 @@ fn create(
          "SetIconLocation",
       )?;
    }
+   set_app_id(&link, id)?;
    let shortcut = wide(shortcut);
    // SAFETY: a live `IPersistFile` and a NUL-terminated path.
    check(
@@ -224,10 +302,10 @@ pub fn sync(app: &Path, launcher: &Path, remove: bool) -> misstep::Result<()> {
    let programs = known_folder(&FOLDER_PROGRAMS)?;
    let desktop = known_folder(&FOLDER_DESKTOP)?;
    let links = [
-      (programs.join("Sunbird.lnk"), "", "Discord with Sunbird"),
-      (desktop.join("Sunbird.lnk"), "", "Discord with Sunbird"),
+      (programs.join("Ember.lnk"), "", "Discord with Ember"),
+      (desktop.join("Ember.lnk"), "", "Discord with Ember"),
       (
-         programs.join("Sunbird (access gate only).lnk"),
+         programs.join("Ember (access gate only).lnk"),
          "--no-runtime",
          "Discord past the access gate, without plugins",
       ),
@@ -245,9 +323,10 @@ pub fn sync(app: &Path, launcher: &Path, remove: bool) -> misstep::Result<()> {
       return Ok(());
    }
    init_com()?;
+   let id = app_id(app);
    for (lnk, args, description) in &links {
       if !lnk.exists() {
-         create(lnk, launcher, args, description, &icon)?;
+         create(lnk, launcher, args, description, &icon, &id)?;
       }
    }
    Ok(())
@@ -268,6 +347,12 @@ pub fn route(app: &Path, launcher: &Path) -> misstep::Result<()> {
       for lnk in links()? {
          let _ = repair_icon(&lnk, launcher, &client);
       }
+   }
+   // Pins and shortcuts that start Ember group with the window it starts,
+   // including ones made before Ember stamped its shortcuts.
+   let id = app_id(app);
+   for lnk in links()? {
+      let _ = stamp(&lnk, launcher, &id);
    }
    Ok(())
 }
@@ -299,7 +384,7 @@ fn links() -> misstep::Result<Vec<PathBuf>> {
       .collect())
 }
 
-/// Shortcuts that may start Discord. Sunbird's own are left out.
+/// Shortcuts that may start Discord. Ember's own are left out.
 fn discord_links() -> misstep::Result<Vec<PathBuf>> {
    Ok(links()?
       .into_iter()
@@ -307,7 +392,7 @@ fn discord_links() -> misstep::Result<Vec<PathBuf>> {
          !path
             .file_name()
             .and_then(OsStr::to_str)
-            .is_some_and(|name| name.starts_with("Sunbird"))
+            .is_some_and(|name| name.starts_with("Ember"))
       })
       .collect())
 }
@@ -429,6 +514,16 @@ fn repair_icon(shortcut: &Path, launcher: &Path, icon: &Path) -> misstep::Result
       return Ok(());
    }
    shortcut.set_icon(icon)?;
+   shortcut.save()
+}
+
+/// Gives `shortcut` the taskbar id `id` when it starts `launcher`.
+fn stamp(shortcut: &Path, launcher: &Path, id: &str) -> misstep::Result<()> {
+   let shortcut = Shortcut::load(shortcut)?;
+   if !same_path(&shortcut.target, launcher) {
+      return Ok(());
+   }
+   set_app_id(&shortcut.link, id)?;
    shortcut.save()
 }
 

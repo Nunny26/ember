@@ -61,7 +61,7 @@ use super::{
    plugins::{
       GEAR_SVG,
       card_text,
-      frame,
+      frame_lit,
       grid,
    },
 };
@@ -914,6 +914,7 @@ fn card(b: &Builder, theme: ThemeFile, active: Option<&str>, supported: bool) ->
          b.push_any(&mut controls, &mut icon);
       }
    }
+   let on = active == Some(theme.file.as_str());
    if supported {
       controls = b.push_div(
          controls,
@@ -921,12 +922,12 @@ fn card(b: &Builder, theme: ThemeFile, active: Option<&str>, supported: bool) ->
             &format!("sunbird-theme-{}", theme.file),
             "",
             None,
-            active == Some(theme.file.as_str()),
+            on,
             Action::ToggleTheme(theme.file),
          ),
       );
    }
-   frame(b, text, controls)
+   frame_lit(b, text, controls, on)
 }
 
 #[cfg(test)]

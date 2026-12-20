@@ -41,6 +41,8 @@ use crate::{
 /// This build's version, `<UTC commit date>-<short hash>` (`build.rs`).
 pub const VERSION: &str = env!("PHOENIX_VERSION");
 pub const SITE: &str = "https://sunbird.tools/";
+/// Ember never takes loader or plugin updates from the upstream site.
+const EMBER_NO_SITE_UPDATES: bool = true;
 /// The stable channel's assets. Every channel's URL is built from this by
 /// [`Channel::assets`]; use [`assets`] for the running install's.
 pub const ASSETS: &str = "https://assets.sunbird.tools/";
@@ -57,7 +59,7 @@ pub const DISCORD_BUILDS: &str = "https://update.sunbird.tools/discord.json";
 #[used]
 static MARKER: &str = concat!("phoenix-version:", env!("PHOENIX_VERSION"), ";");
 
-/// Where an install takes Sunbird from. The site serves each channel's
+/// Where an install takes Ember from. The site serves each channel's
 /// `version.json`, loaders and plugins under its own path, and the launchers
 /// read the same `channel=` line of `launcher.conf` this does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -423,10 +425,10 @@ impl Site {
             .map_err(|e| e.to_string());
       }
       if self.registry.names.contains(name) {
-         return Err(format!("{name} is incompatible with this Sunbird build"));
+         return Err(format!("{name} is incompatible with this Ember build"));
       }
       if outdated(&self.loader) {
-         return Err(format!("update Sunbird to {} first", self.loader));
+         return Err(format!("update Ember to {} first", self.loader));
       }
       if let Some(&crc) = self.wasm_plugins.get(name) {
          download_component(name, Some(crc)).map(crate::Code::Wasm)
@@ -759,6 +761,11 @@ fn is_day(date: &str) -> bool {
 /// Asks the site what this install lacks, and remembers it for [`found`].
 /// `None` means up to date.
 fn query() -> Result<Option<Update>, String> {
+   // Ember is updated by its own installer. The upstream site's loader and
+   // plugin bundles would replace Ember's, so it is never asked.
+   if EMBER_NO_SITE_UPDATES {
+      return Ok(None);
+   }
    let site = Site::fetch()?;
    let kept = crate::platform()
       .and_then(<dyn crate::Platform>::discord_build)
@@ -905,7 +912,7 @@ fn needs_newer_loader(name: &str, wasm: bool, crc: u32) -> bool {
          let newer = min.as_deref().is_some_and(outdated);
          if newer {
             log::info!(
-               "{name}'s update needs Sunbird {min:?}, held back on this development build"
+               "{name}'s update needs Ember {min:?}, held back on this development build"
             );
          }
          newer
@@ -1057,8 +1064,8 @@ pub fn check_now() {
             let (line, toast) = loader_updates().development_note().map_or_else(
                || {
                   (
-                     format!("Sunbird {VERSION} is up to date."),
-                     "Sunbird is up to date",
+                     format!("Ember {VERSION} is up to date."),
+                     "Ember is up to date",
                   )
                },
                |note| {
@@ -1100,7 +1107,7 @@ pub fn apply() {
       let Some(update) = update else {
          log::info!("update apply: up to date ({VERSION})");
          drop(slot);
-         crate::toast("Sunbird is up to date");
+         crate::toast("Ember is up to date");
          return;
       };
       // The site's plugins are built against its loader and can call API this
@@ -1113,7 +1120,7 @@ pub fn apply() {
             return;
          }
          let msg = format!(
-            "Sunbird {version} is available, {}.",
+            "Ember {version} is available, {}.",
             platform.loader_update_hint()
          );
          slot.finish(Some(msg.clone()));
@@ -1260,7 +1267,7 @@ fn install_update(
       && let Some(min) = crate::Header::from(source.as_str()).min_sunbird
       && outdated(&min)
    {
-      return Err(format!("needs Sunbird {min}, update Sunbird first"));
+      return Err(format!("needs Ember {min}, update Ember first"));
    }
    if let Fetched::Js(source) = &fetched
       && let Some(min) = crate::Header::from(source.as_str()).min_discord

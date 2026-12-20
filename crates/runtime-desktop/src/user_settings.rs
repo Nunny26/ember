@@ -57,9 +57,16 @@ pub fn install(ix: &crate::located::LazyIndex<'_>) {
 /// own settings update, which validates the setting, updates local state and
 /// schedules Discord's settings save. A key that names no switch is refused.
 pub fn set_switch(key: &str, on: bool) -> Result<(), DiscordError> {
-   let setter = *SETTER.get().ok_or(DiscordError::NotInBuild {
-      what: "Discord's user settings setter",
-   })?;
+   let Some(&setter) = SETTER.get() else {
+      // 2.0.101989 dropped the dotted-key setter.
+      return if key == GAME_ACTIVITY {
+         set_game_activity_remote(on)
+      } else {
+         Err(DiscordError::NotInBuild {
+            what: "Discord's user settings setter",
+         })
+      };
+   };
    let client = crate::clients::for_front().ok_or(DiscordError::NoSession)?;
    let handle = client;
    let value = BoolValue {
@@ -86,6 +93,34 @@ pub fn set_switch(key: &str, on: bool) -> Result<(), DiscordError> {
    } else {
       Err(DiscordError::SettingRefused {
          setting: key.to_owned(),
+      })
+   }
+}
+
+/// `PreloadedUserSettings { status (11): StatusSettings { show_current_game
+/// (3): BoolValue { value (1) } } }`, base64 for `false` and `true`. The field
+/// numbers are the ones Discord's own decoder (`StatusSettings` and
+/// `PreloadedUserSettings` `merge_field`) jumps on in 2.0.101989.
+const GAME_ACTIVITY_PROTO: [&str; 2] = ["WgQaAggA", "WgQaAggB"];
+
+/// Sets `status.show_current_game` through the same settings-proto update
+/// Discord's own client sends. Discord's servers echo it back as
+/// `USER_SETTINGS_PROTO_UPDATE`, which updates the running client.
+fn set_game_activity_remote(on: bool) -> Result<(), DiscordError> {
+   const PATH: &str = "/users/@me/settings-proto/1";
+   let body = format!(r#"{{"settings":"{}"}}"#, GAME_ACTIVITY_PROTO[usize::from(on)]);
+   let response = crate::discord::send(
+      "PATCH",
+      PATH,
+      vec![("Content-Type".to_owned(), "application/json".to_owned())],
+      body.into_bytes(),
+   )?;
+   if (200..300).contains(&response.status) {
+      Ok(())
+   } else {
+      log::warn!("user settings: {PATH} answered {}", response.status);
+      Err(DiscordError::SettingRefused {
+         setting: GAME_ACTIVITY.to_owned(),
       })
    }
 }

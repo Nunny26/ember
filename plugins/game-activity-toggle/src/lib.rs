@@ -63,7 +63,7 @@ thread_local! {
    /// without blocking an immediate second press.
    static WRITE_SEQ: Flag<u32> = const { Flag::new(0) };
    static SETTLING: Flag<bool> = const { Flag::new(false) };
-   static STATE: RefCell<Option<(Node, Mounted, Vec<Subscription>)>> = const { RefCell::new(None) };
+   static STATE: RefCell<Option<(Node, Option<Mounted>, Vec<Subscription>)>> = const { RefCell::new(None) };
 }
 
 /// The gamepad, slashed and red (like Vencord's) while activity is hidden.
@@ -117,10 +117,59 @@ fn draw(shown: bool) {
 
 struct GameActivityToggle;
 
+#[derive(sunbird_sdk::Settings)]
+struct Options {
+   #[setting(
+      key = "always_hide",
+      title = "Always hide game activity",
+      description = "Keep your game activity hidden every time Discord starts",
+      default = true
+   )]
+   always_hide: bool,
+   #[setting(
+      key = "show_button",
+      title = "Toggle button",
+      description = "Show the game activity button next to Mute",
+      default = true
+   )]
+   show_button: bool,
+}
+
+thread_local! {
+   /// Whether this start still has to hide activity for `always_hide`.
+   static HIDE_PENDING: Flag<bool> = const { Flag::new(false) };
+}
+
+/// Hides activity once per start when `always_hide` is on and the cache
+/// says it is shown.
+async fn enforce_hidden() {
+   if !HIDE_PENDING.get() || IN_FLIGHT.get() || SETTLING.get() {
+      return;
+   }
+   HIDE_PENDING.set(false);
+   // Already hidden: hiding again would only send a needless settings write.
+   if !SHOWN.get() {
+      return;
+   }
+   IN_FLIGHT.set(true);
+   let result = set_game_activity(false).await;
+   IN_FLIGHT.set(false);
+   match result {
+      Ok(()) => {
+         draw(false);
+         SETTLING.set(true);
+         sleep(CACHE_LAG_MS).await;
+         SETTLING.set(false);
+      },
+      Err(err) => toast(&format!("Could not hide game activity ({err})")),
+   }
+}
+
 #[sunbird_sdk::plugin(
+   settings: Options,
    grants: [discord_write, gateway],
-   description: "Adds a game activity button next to Mute button (Desktop)",
-   version: "1.2.0",
+   description: "Hides your game activity, with a toggle button next to Mute (Desktop)",
+   version: "1.3.0",
    author: "yeongaori",
    platform: "desktop",
    // The first loader with the set-game-activity WIT function.
@@ -129,8 +178,15 @@ struct GameActivityToggle;
 )]
 impl Plugin for GameActivityToggle {
    async fn init() -> Result<(), String> {
+      let options = Options::load();
+      HIDE_PENDING.set(options.always_hide);
       let node = Node::create(Hook::Press.into(), &button(true))?;
-      let mounted = mount(Slot::AccountActions.name(), &node)?;
+      // Builds whose account row Ember can't find still hide activity.
+      let mounted = if options.show_button {
+         mount(Slot::AccountActions.name(), &node).ok()
+      } else {
+         None
+      };
       let all = Filter {
          channel: None,
          guild:   None,
@@ -143,11 +199,13 @@ impl Plugin for GameActivityToggle {
          .collect();
       STATE.set(Some((node, mounted, hooks)));
       refresh().await;
+      enforce_hidden().await;
       Ok(())
    }
 
    async fn gateway_event(_tag: Hook, _payload: &Payload) {
       refresh().await;
+      enforce_hidden().await;
    }
 
    async fn ui_event(_tag: Hook, event: ui_handler::Event, _place: Place) {

@@ -1,5 +1,5 @@
 //! phoenix on Desktop Phoenix: the access gate, the HTTP transport hooks, the
-//! Sunbird pages in User Settings, message accessories, member list
+//! Ember pages in User Settings, message accessories, member list
 //! decorations and the tray.
 
 #![cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -34,6 +34,7 @@ mod dm_list;
 #[path = "../../inject/src/distro.rs"]
 mod distro;
 mod edge_scroll;
+mod ember_update;
 mod elements;
 mod double_click;
 mod emoji;
@@ -1545,21 +1546,22 @@ impl Platform for Desktop {
             safe_mode::Reason::Unclean => "Discord crashed or froze twice in a row.",
          };
          phoenix_ui_desktop::notify(
-            "Sunbird safe mode",
+            "Ember safe mode",
             Some(&format!(
                "{why} Plugins are off for this start. Restart Discord to load them again."
             )),
          );
       } else {
          let ready_body = format!(
-            "Open User Settings -> Sunbird, or press {} for DevTools",
+            "Open User Settings -> Ember, or press {} for DevTools",
             phoenix_ui_desktop::DEVTOOLS_SHORTCUT
          );
          if phoenix_runtime::first_time("ready-notice", &ready_body) {
-            phoenix_ui_desktop::notify("Sunbird ready", Some(&ready_body));
+            phoenix_ui_desktop::notify("Ember ready", Some(&ready_body));
          }
       }
       std::thread::spawn(discord_version::check);
+      ember_update::start();
       match phoenix_ui_desktop::claim_links() {
          Ok(()) | Err(phoenix_ui_desktop::Error::Unsupported) => {},
          Err(err) => log::info!("discord links stay with Discord: {err}"),
@@ -1641,25 +1643,25 @@ impl Platform for Desktop {
                   && !loader_is_installed(version)
                {
                   parts.push(format!(
-                     "Sunbird {version} did not apply: {}",
+                     "Ember {version} did not apply: {}",
                      why.describe()
                   ));
                } else {
                   let hint = if loader_is_installed(version) {
                      "restart to apply"
                   } else if recovery::installs_loader() {
-                     "apply in Sunbird Settings"
+                     "apply in Ember Settings"
                   } else {
                      "restart to update"
                   };
-                  parts.push(format!("Sunbird {version} ({hint})"));
+                  parts.push(format!("Ember {version} ({hint})"));
                }
             }
             if !update.plugins.is_empty() {
                parts.push(format!("plugins: {}", update.plugins.join(", ")));
             }
             let body = if parts.is_empty() {
-               "Open Settings -> Sunbird".to_owned()
+               "Open Settings -> Ember".to_owned()
             } else {
                parts.join(" · ")
             };
@@ -1681,7 +1683,7 @@ impl Platform for Desktop {
             let notice = notices::Notice {
                duration: actions.is_empty().then_some(notices::DURATION),
                actions,
-               ..notices::Notice::plain("Sunbird", "Sunbird update available", Some(&body))
+               ..notices::Notice::plain("Ember", "Ember update available", Some(&body))
             };
             // The startup check usually beats the overlay hook, and waiting for
             // it here would hold up the launcher refresh that follows the check.
@@ -1699,7 +1701,7 @@ impl Platform for Desktop {
                   if let Some((notice, body)) = pending
                      && notices::show(notice).is_none()
                   {
-                     phoenix_ui_desktop::notify("Sunbird update available", Some(&body));
+                     phoenix_ui_desktop::notify("Ember update available", Some(&body));
                   }
                });
             }
@@ -1855,7 +1857,7 @@ impl Platform for Desktop {
          ("Patches", patches),
       ];
       if config::load().developer_mode {
-         info.push(("Sunbird developer mode", "on".to_owned()));
+         info.push(("Ember developer mode", "on".to_owned()));
       }
       info
    }
@@ -1881,7 +1883,7 @@ impl Platform for Desktop {
             }
          })
          .collect();
-      let title = title.unwrap_or("Sunbird").to_owned();
+      let title = title.unwrap_or("Ember").to_owned();
       let picked = modal::ask(title, body, items, Duration::from_secs(600));
       Ok(u32::try_from(picked).ok())
    }
@@ -2295,7 +2297,7 @@ fn dialog(body: &[u8], sheet: bool) -> remote::Reply {
          },
       );
    }
-   let title = request.title.unwrap_or_else(|| "Sunbird".to_owned());
+   let title = request.title.unwrap_or_else(|| "Ember".to_owned());
    let index = modal::ask(title, content, options, Duration::from_secs(120));
    remote::ok_json(&DialogAnswer { index })
 }
@@ -2338,12 +2340,12 @@ fn update_is_staged(update: &phoenix_runtime::update::Update) -> bool {
 }
 
 fn restart_after_update() {
-   let Some(slot) = phoenix_runtime::update::begin("Restarting Sunbird...") else {
+   let Some(slot) = phoenix_runtime::update::begin("Restarting Ember...") else {
       return;
    };
    std::thread::spawn(move || {
       if let Err(err) = recovery::restart() {
-         let msg = format!("Couldn't restart Sunbird: {err}");
+         let msg = format!("Couldn't restart Ember: {err}");
          slot.finish(Some(msg.clone()));
          phoenix_ui_desktop::toast(&msg);
       }
@@ -2357,7 +2359,7 @@ fn install_update(
 ) -> Result<String, String> {
    use phoenix_runtime::update;
 
-   let ready = format!("Updated to Sunbird {version}. Restart Sunbird to apply.");
+   let ready = format!("Updated to Ember {version}. Restart Ember to apply.");
    if update_is_staged(update) {
       return Ok(ready);
    }
@@ -2366,7 +2368,7 @@ fn install_update(
       // restart installs together with it.
       #[cfg(any(windows, target_os = "linux"))]
       discord_update::stage_for_loader(&|step| slot.step(step))?;
-      slot.step(format!("Downloading Sunbird {version}..."));
+      slot.step(format!("Downloading Ember {version}..."));
       recovery::install_loader(version, update)?;
       *INSTALLED_UPDATE
          .lock()
@@ -2398,8 +2400,8 @@ fn install_update(
       ready
    } else {
       format!(
-         "Updated loader to Sunbird {version}, but failed to stage {} plugin(s) ({}). Restart \
-          Sunbird to apply.",
+         "Updated loader to Ember {version}, but failed to stage {} plugin(s) ({}). Restart \
+          Ember to apply.",
          failed_plugins.len(),
          failed_plugins.join("; ")
       )

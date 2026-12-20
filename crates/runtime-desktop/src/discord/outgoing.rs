@@ -6,7 +6,7 @@
 //! its own.
 //!
 //! The future registers its socket and timers with the Tokio runtime of the thread polling it, so
-//! one Sunbird thread enters Discord's runtime as `Handle::enter` does and polls every plugin
+//! one Ember thread enters Discord's runtime as `Handle::enter` does and polls every plugin
 //! request. Everything Discord hands back is dropped as Discord drops it (a response through its
 //! located drop glue, the transport and redirect policy through their `Arc`s), and a build where
 //! any of that isn't located refuses plugin requests rather than leak.
@@ -748,7 +748,7 @@ impl Drop for Allocations {
 }
 
 /// An `http::HeaderMap` holding `entries` in order, its buffers allocated through `held` and its
-/// names and values on Sunbird's `Bytes`.
+/// names and values on Ember's `Bytes`.
 fn header_map(entries: &[Entry], held: &mut Allocations) -> Result<RawHeaderMap, String> {
    let slots = positions(&entries.iter().map(|entry| entry.hash).collect::<Vec<_>>());
    let (indices_ptr, entries_ptr) = if entries.is_empty() {

@@ -66,7 +66,7 @@ pub struct Picture {
 
 #[derive(Clone)]
 pub struct Notice {
-   /// The plugin that sent it, or Sunbird.
+   /// The plugin that sent it, or Ember.
    pub source:    String,
    pub title:     String,
    pub body:      Option<String>,
@@ -77,11 +77,11 @@ pub struct Notice {
    /// Whether it has an Open button, which runs the plugin's `onPress`.
    pub pressable: bool,
    pub picture:   Option<Picture>,
-   /// Sunbird's own buttons, each closing the banner as it runs.
+   /// Ember's own buttons, each closing the banner as it runs.
    pub actions:   Vec<NoticeAction>,
 }
 
-/// A button on one of Sunbird's own banners.
+/// A button on one of Ember's own banners.
 #[derive(Clone)]
 pub struct NoticeAction {
    pub label:   String,
@@ -141,7 +141,7 @@ fn shown() -> MutexGuard<'static, Vec<Shown>> {
    SHOWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Turns banners on once the overlay hook is in, and sends Sunbird's own
+/// Turns banners on once the overlay hook is in, and sends Ember's own
 /// toasts and notifications to them.
 pub fn enable(native_animation: bool) {
    if READY.swap(true, Ordering::AcqRel) {
@@ -151,7 +151,7 @@ pub fn enable(native_animation: bool) {
    READY_WAKE.notify_all();
    std::thread::spawn(move || expire(native_animation));
    phoenix_ui_desktop::show_in_app(|title, body| {
-      show(Notice::plain("Sunbird", title, body)).is_some()
+      show(Notice::plain("Ember", title, body)).is_some()
    });
 }
 

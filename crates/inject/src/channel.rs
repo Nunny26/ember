@@ -1,6 +1,6 @@
 //! Discord's own Stable, PTB and Canary installs on Windows, shared by the
 //! launcher, `crates/loader` and `crates/runtime-desktop` (which include this
-//! file), so all three pick the same install and the same Sunbird home.
+//! file), so all three pick the same install and the same Ember home.
 //!
 //! Discord's updater unpacks each build into `<root>\phoenix-<version>` beside
 //! `<root>\Update.exe`. Phoenix keeps that install's data in `<root>\phoenix`
@@ -34,7 +34,7 @@ pub fn root(build: &Path) -> Option<&Path> {
       .filter(|root| root.join("Update.exe").is_file())
 }
 
-/// Phoenix's data folder for `build`, the parent of Sunbird's home. Newer
+/// Phoenix's data folder for `build`, the parent of Ember's home. Newer
 /// builds move `<root>\phoenix` into `<root>-PhoenixData` on each start, and
 /// set it aside as `<root>-PhoenixData.unmerged-<n>` when a `sunbird` folder
 /// is already there.

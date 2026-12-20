@@ -26,7 +26,7 @@ use phoenix_sigs::locate::{
 };
 
 /// GPUI's restart script, relaunching through the launcher that started this
-/// Discord so Sunbird loads again. Without one it restarts Discord as GPUI
+/// Discord so Ember loads again. Without one it restarts Discord as GPUI
 /// would.
 const RESTART_SCRIPT: &str = r#"$oldPid = $env:ZED_RESTART_PID
 $exePath = $env:ZED_RESTART_EXECUTABLE
@@ -48,7 +48,7 @@ Start-Process -FilePath $exePath @opts
 "#;
 
 /// Build 2498's Ctrl+R starts `Discord.exe --phoenix-relaunch <pid>`, which
-/// waits for this process and starts Discord without Sunbird.
+/// waits for this process and starts Discord without Ember.
 const RELAUNCH_FLAG: &[u8] = b"--phoenix-relaunch";
 
 type CreateProcessW = unsafe extern "system" fn(
@@ -189,7 +189,7 @@ fn relaunch_command() -> Option<(Vec<u16>, Vec<u16>)> {
       .map(PathBuf::from)
       .filter(|path| path.is_file());
    let Some(launcher) = started.or_else(phoenix_ui_desktop::launcher) else {
-      log::warn!("Discord relaunch: no Sunbird launcher, Discord restarts without it");
+      log::warn!("Discord relaunch: no Ember launcher, Discord restarts without it");
       return None;
    };
    let mut line = OsString::from("\"");

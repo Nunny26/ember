@@ -124,13 +124,13 @@ pub enum WasmError {
    UnknownImport { name: String, import: String },
    #[error("{name}: the sunbird:manifest section is missing or not JSON")]
    Manifest { name: String },
-   #[error("{name}: needs Sunbird {min} or newer")]
+   #[error("{name}: needs Ember {min} or newer")]
    TooOld { name: String, min: String },
    #[error("{name}: needs a Discord build from {min} or later, update Discord")]
    DiscordTooOld { name: String, min: String },
    /// The plugin imports a function or type this host lacks: one added after
-   /// this Sunbird, or one removed since the plugin was built.
-   #[error("{name}: built for another Sunbird, check for updates ({detail})")]
+   /// this Ember, or one removed since the plugin was built.
+   #[error("{name}: built for another Ember, check for updates ({detail})")]
    Outdated { name: String, detail: String },
    #[error("{name}: {message}")]
    Start { name: String, message: String },
@@ -1488,7 +1488,7 @@ pub fn version_of(bytes: &[u8]) -> Option<String> {
    manifest(bytes)?.version
 }
 
-/// The manifest of `bytes`, or why this Sunbird can't run them as plugin
+/// The manifest of `bytes`, or why this Ember can't run them as plugin
 /// `name`.
 fn vet(name: &str, bytes: &[u8]) -> Result<Manifest, WasmError> {
    let manifest = manifest(bytes).ok_or_else(|| {

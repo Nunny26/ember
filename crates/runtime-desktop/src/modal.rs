@@ -1694,7 +1694,7 @@ pub fn prime_page(spec: &PageModalSpec, app: *mut c_void, window: *mut c_void) {
 }
 
 /// Which kept field entity a field draws: the modals' one-line and multiline
-/// fields, or the Sunbird page's search box.
+/// fields, or the Ember page's search box.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FieldSlot {
    Secret,
@@ -1709,7 +1709,7 @@ pub struct PageField {
    pub text:    String,
 }
 
-/// The Sunbird page's search box, which keeps its text while the page is
+/// The Ember page's search box, which keeps its text while the page is
 /// closed.
 pub fn search_field(app: *mut c_void, window: *mut c_void) -> Option<PageField> {
    const PLACEHOLDER: &str = "Search for a plugin...";
@@ -4839,7 +4839,7 @@ impl Keybind<'_> {
    }
 }
 
-/// Discord's own single select where this build has one, else Sunbird's
+/// Discord's own single select where this build has one, else Ember's
 /// dropdown showing `chosen`, with its menu of `options` (label, whether
 /// chosen, what picking it does) under it while `open`, checkmarks on chosen
 /// options when `checks`, and `toggle` opening and closing it.
@@ -4904,7 +4904,7 @@ impl Select<'_> {
    }
 }
 
-/// The page selects whose Sunbird dropdown is open, by page and node key (or
+/// The page selects whose Ember dropdown is open, by page and node key (or
 /// section place for a JS page). Discord's own select keeps its menu open
 /// itself.
 static OPEN_SELECTS: Mutex<BTreeSet<(u64, u32)>> = Mutex::new(BTreeSet::new());
@@ -6508,7 +6508,7 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
                (
                   "Install Plugin from URL".to_owned(),
                   Some(
-                     "Paste an https:// URL pointing to a Sunbird .js or .wasm plugin.".to_owned(),
+                     "Paste an https:// URL pointing to a Ember .js or .wasm plugin.".to_owned(),
                   ),
                )
             },

@@ -8,7 +8,7 @@
 //! `sha256` the download must match. `owner/repo` stands for that GitHub
 //! repo's latest release `external.json`.
 //!
-//! `repos.json` in Sunbird's home lists the repositories, and
+//! `repos.json` in Ember's home lists the repositories, and
 //! `plugin-sources.json` the repository each installed plugin came from, so
 //! its updates come from there and never from the official site.
 
@@ -55,7 +55,7 @@ pub enum RepoError {
    /// URL.
    #[error("{0}")]
    Fetch(String),
-   #[error("{0} lists no plugins Sunbird can install")]
+   #[error("{0} lists no plugins Ember can install")]
    Empty(String),
    #[error("the runtime has not started")]
    NotStarted,
@@ -277,7 +277,7 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> RepoError + '_ {
    }
 }
 
-/// A JSON file in Sunbird's home, or `T`'s default when it is missing or
+/// A JSON file in Ember's home, or `T`'s default when it is missing or
 /// does not parse.
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
    match std::fs::read(path) {

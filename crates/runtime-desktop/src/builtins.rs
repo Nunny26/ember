@@ -1,5 +1,5 @@
 //! Plugin commands as Discord's own built-ins (`/shrug`, `/me`, ...): they
-//! join a copy of the built-in table, list in a Sunbird section, show their
+//! join a copy of the built-in table, list in a Ember section, show their
 //! options through the composer's matcher, and run in the executor with the
 //! values Discord parsed. Only the text a command returns reaches Discord.
 
@@ -104,7 +104,7 @@ struct Pair {
 const RC_COUNTS: usize = 2 * WORD;
 /// An intl key that doesn't exist, so Discord shows the description itself.
 const KEY: &str = "SUNBIRD_PLUGIN_COMMAND";
-const SECTION: &str = "Sunbird";
+const SECTION: &str = "Ember";
 /// No app has it, and the list looks nothing up by it.
 const SECTION_APP: usize = 1;
 /// Built-in ids are `-{kind}`, which this never parses as.
@@ -1983,7 +1983,7 @@ unsafe extern "C" fn used(
    }
 }
 
-/// Moves plugin commands of the bare `/` list into a Sunbird section.
+/// Moves plugin commands of the bare `/` list into a Ember section.
 unsafe extern "C" fn browse(
    out: *mut u8,
    a1: Word,
@@ -2002,7 +2002,7 @@ unsafe extern "C" fn browse(
       // SAFETY: `out` is the `Vec` of sections the listing just built.
       let split = std::panic::catch_unwind(|| unsafe { split(state, sections, out) });
       if matches!(split, Ok(false) | Err(_)) {
-         log::warn!("built-in commands: the Sunbird section is not listed");
+         log::warn!("built-in commands: the Ember section is not listed");
       }
    }
    listed
@@ -2133,7 +2133,7 @@ unsafe fn name(command: *const u8) -> Pair {
    }
 }
 
-/// Labels the plugin commands matching a typed `/` with the Sunbird section.
+/// Labels the plugin commands matching a typed `/` with the Ember section.
 unsafe fn typed(env: *mut u8) -> Pair {
    let orig = orig(&TYPED);
    // SAFETY: forwards the closure's environment.

@@ -1,5 +1,8 @@
-//! The Sunbird page's palette and metrics, so every tab draws from one theme
-//! instead of re-reading Discord's tokens in each card.
+//! The Ember page's palette and metrics, so every tab draws from one theme
+//! instead of re-reading Discord's tokens in each card. Ember's own orange
+//! marks what is Ember's: its logo, the chosen tab, section headings and the
+//! plugins that are on. Discord's tokens fill in everything else, so the page
+//! still follows the light, dark and custom themes.
 
 use crate::mana_theme::{
    color_to_hsla,
@@ -9,6 +12,20 @@ use crate::mana_theme::{
 /// The widest the content column grows, in logical pixels. Discord's settings
 /// pane is much wider on a large window, and a full-width form reads badly.
 pub(super) const CONTENT_WIDTH: f32 = 920.0;
+
+/// Ember's own version, shown in the header and on the About page. The engine
+/// underneath keeps Sunbird's version for its plugin compatibility checks.
+
+/// Ember orange, `#FF6B2C`, as GPUI `[h, s, l, a]`.
+pub(super) const EMBER: [f32; 4] = [0.0498, 1.0, 0.586, 1.0];
+/// Ember amber, `#FFB020`, for the logo's inner glow.
+pub(super) const EMBER_GLOW: [f32; 4] = [0.113, 1.0, 0.563, 1.0];
+
+/// Ember's flame: an outer flame with its core cut out.
+pub(super) const FLAME_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 \
+   24\"><path fill-rule=\"evenodd\" d=\"M12.6 1.6c.5 3.3-1.3 5.3-3 7.2C7.9 10.7 6 12.7 6 15.6a6 6 0 0 0 \
+   12 0c0-2.6-1.2-4.6-2.6-6 .1 1.7-.5 3-1.8 3.7.5-3.1-.5-6-1-11.7ZM12 12.6c-.4 1.7-2.1 2.6-2.1 4.4a2.1 \
+   2.1 0 0 0 4.2 0c0-1.6-1.3-2.7-2.1-4.4Z\"/></svg>";
 
 /// Discord's live palette as GPUI `[h, s, l, a]` colors, read once per frame.
 #[derive(Clone, Copy)]
@@ -20,6 +37,8 @@ pub(super) struct Theme {
    pub(super) positive: [f32; 4],
    pub(super) border:   [f32; 4],
    pub(super) code:     [f32; 4],
+   /// [`EMBER`], for what is Ember's own.
+   pub(super) ember:    [f32; 4],
 }
 
 impl Theme {
@@ -34,6 +53,7 @@ impl Theme {
          positive: color_to_hsla(pal.positive, None),
          border:   color_to_hsla(pal.border, None),
          code:     color_to_hsla(pal.bg_code, None),
+         ember:    EMBER,
       }
    }
 

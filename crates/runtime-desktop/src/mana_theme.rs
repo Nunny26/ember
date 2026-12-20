@@ -103,7 +103,7 @@ static HOOKS: OnceLock<Hooks> = OnceLock::new();
 static ORIG_POOL_SET: AtomicUsize = AtomicUsize::new(0);
 static PENDING_APPLY: AtomicBool = AtomicBool::new(false);
 /// The color Discord's own gradient shows where the user area floats, packed
-/// as `0xRRGGBBAA << 32 | share`, `0` for none. A Sunbird theme clears the
+/// as `0xRRGGBBAA << 32 | share`, `0` for none. A Ember theme clears the
 /// gradient, so [`SUNBIRD_THEMED`] turns it off.
 static GRADIENT_TINT: AtomicU64 = AtomicU64::new(0);
 /// Lock-free mirror of `ThemeState::patched_installed` for render passes.
@@ -247,7 +247,7 @@ struct BaseSnapshot {
    /// Detected dark/light mode of Discord's base theme.
    base_mode:              ThemeMode,
    /// Discord's original `Option<GradientTheme>` discriminant byte so clearing
-   /// a Sunbird theme restores Nitro gradients cleanly.
+   /// a Ember theme restores Nitro gradients cleanly.
    orig_gradient_tag:      u8,
    /// Discord's original static (`tag == 0`) `SemanticColors` pointer when the
    /// base theme was static, restored on clear so Discord's own pointer is back.
@@ -266,11 +266,11 @@ struct ThemeState {
    /// stack.
    ephemeral_active:  bool,
    base:              Option<BaseSnapshot>,
-   /// Whether the currently installed `ManaTheme` global is a Sunbird-patched
+   /// Whether the currently installed `ManaTheme` global is a Ember-patched
    /// copy (so a no-op clear does not overwrite an unmodified Nitro gradient).
    patched_installed: bool,
    /// Most recently installed `SemanticColors` bytes (themed or base), for
-   /// live token inspection and Sunbird UI chrome.
+   /// live token inspection and Ember UI chrome.
    active_colors:     Option<AlignedBuf>,
    active_mode:       ThemeMode,
    /// Fixed rotating ring of 8-byte-aligned owned `SemanticColors` buffers
@@ -1109,7 +1109,7 @@ pub fn radius_scale() -> Option<f32> {
    val.is_finite().then_some(val)
 }
 
-/// Live semantic colors for Sunbird's own GPUI chrome (settings cards,
+/// Live semantic colors for Ember's own GPUI chrome (settings cards,
 /// dividers, modals, code blocks, and notification banners).
 #[derive(Clone, Copy, Debug)]
 pub struct SunbirdPalette {
@@ -1176,7 +1176,7 @@ pub const fn color_to_argb(color: Color) -> u32 {
       | (color.b as u32)
 }
 
-/// Lock-free read of Sunbird's cached live UI palette (zero mutex or `get_mut`
+/// Lock-free read of Ember's cached live UI palette (zero mutex or `get_mut`
 /// work on the render thread).
 #[must_use]
 pub fn sunbird_palette() -> SunbirdPalette {
@@ -1194,7 +1194,7 @@ pub fn sunbird_palette() -> SunbirdPalette {
 }
 
 /// `color` with Discord's gradient mixed in the way its own surfaces show it,
-/// or `color` itself while there is no gradient or a Sunbird theme is on.
+/// or `color` itself while there is no gradient or a Ember theme is on.
 #[must_use]
 pub fn gradient_tinted(color: Color) -> Color {
    let packed = GRADIENT_TINT.load(Ordering::Relaxed);
@@ -1571,7 +1571,7 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
 
 /// Discord's theme setters store a window's own `ManaTheme` here instead of
 /// installing it with `set_global` while that window draws, and the window
-/// then draws with it, so it gets the Sunbird theme too.
+/// then draws with it, so it gets the Ember theme too.
 unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_void) {
    let mut orig = ORIG_POOL_SET.load(Ordering::Acquire);
    while orig == 0 {
@@ -1593,7 +1593,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
    unsafe { std::mem::transmute::<usize, PoolSetFn>(orig)(index, theme, app) };
 }
 
-/// Replaces the `ManaTheme` at `theme` with a copy carrying the active Sunbird
+/// Replaces the `ManaTheme` at `theme` with a copy carrying the active Ember
 /// colors, the way [`handle_set_global`] does for the global.
 fn patch_window_theme(hooks: &Hooks, theme: *mut u8) {
    // SAFETY: `pool_set` takes an owned `hooks.size`-byte `ManaTheme` by pointer.
@@ -1606,7 +1606,7 @@ fn patch_window_theme(hooks: &Hooks, theme: *mut u8) {
    };
    let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
    // A window's theme cloned from one patched here or by `set_global` holds
-   // Sunbird's colors, so Discord's own come from the global's snapshot.
+   // Ember's colors, so Discord's own come from the global's snapshot.
    let (base, base_mode) = match &state.base {
       Some(base) if is_own_color_ptr(hooks, &state, incoming) => {
          (base.colors.clone(), base.base_mode)
@@ -1649,7 +1649,7 @@ fn valid_theme_ref(hooks: &Hooks, incoming: &[u8]) -> bool {
    }
 }
 
-/// Returns whether `incoming`'s `colors_ref` points to one of Sunbird's own
+/// Returns whether `incoming`'s `colors_ref` points to one of Ember's own
 /// published `color_ring` slots (or `dummy_colors`), which happens when
 /// Discord clones the currently installed `ManaTheme` to update a non-color
 /// field and passes it back through `set_global`.

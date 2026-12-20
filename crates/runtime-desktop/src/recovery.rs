@@ -1,6 +1,6 @@
 //! When a critical patch failed, Discord most likely updated past this
-//! Sunbird. This asks, through native dialogs that need none of the patches,
-//! whether to fetch a newer Sunbird, installs its loader over the running one
+//! Ember. This asks, through native dialogs that need none of the patches,
+//! whether to fetch a newer Ember, installs its loader over the running one
 //! and restarts Discord through the launcher.
 //!
 //! It also brings the installed launcher up to the site's, for installs from
@@ -31,7 +31,7 @@ use phoenix_ui_desktop::{
 
 use crate::managed;
 
-const TITLE: &str = "Sunbird - Patch Error";
+const TITLE: &str = "Ember - Patch Error";
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -46,9 +46,12 @@ pub fn start() {
 }
 
 fn run() {
+   // A build that shows no access gate needs no gate patch: the account
+   // already has Phoenix.
    let failed = crate::health::snapshot()
       .critical_failures()
       .iter()
+      .filter(|patch| patch.name != "access_gate")
       .map(|patch| {
          format!(
             "- {}: {}",
@@ -58,6 +61,9 @@ fn run() {
       })
       .collect::<Vec<_>>()
       .join("\n");
+   if failed.is_empty() {
+      return;
+   }
    if let managed::Loader::Development(path) = managed::loader() {
       let from = path
          .as_ref()
@@ -65,16 +71,22 @@ fn run() {
       alert(
          TITLE,
          &format!(
-            "Sunbird {VERSION} could not patch this Discord build:\n\n{failed}\n\nThis is a \
-             development build{from}, which Sunbird does not update. Build a newer one, or start \
-             Discord through the installed Sunbird launcher."
+            "Ember {VERSION} could not patch this Discord build:\n\n{failed}\n\nThis is a \
+             development build{from}, which Ember does not update. Build a newer one, or start \
+             Discord through the installed Ember launcher."
          ),
       );
       return;
    }
+   // Ember takes no updates from the upstream site, so instead of offering
+   // one it says once per Discord build which features are off.
+   if EMBER_NOTICE_ONLY {
+      notice_once(&failed);
+      return;
+   }
    let asked = format!(
-      "Sunbird {VERSION} could not patch this Discord build:\n\n{failed}\n\nDiscord most likely \
-       updated before Sunbird did. Check for a Sunbird update and install it now?"
+      "Ember {VERSION} could not patch this Discord build:\n\n{failed}\n\nDiscord most likely \
+       updated before Ember did. Check for a Ember update and install it now?"
    );
    if !confirm(TITLE, &asked) {
       log::info!("recovery: update declined");
@@ -86,7 +98,7 @@ fn run() {
          alert(
             TITLE,
             &format!(
-               "The update check failed: {err}\n\nTry again later from the Sunbird tray menu."
+               "The update check failed: {err}\n\nTry again later from the Ember tray menu."
             ),
          );
          return;
@@ -97,8 +109,8 @@ fn run() {
       alert(
          TITLE,
          &format!(
-            "Sunbird {VERSION} is already the latest release. Discord likely updated before a \
-             Sunbird build for it shipped.\n\nUntil one does, start Sunbird in access-gate-only \
+            "Ember {VERSION} is already the latest release. Discord likely updated before a \
+             Ember build for it shipped.\n\nUntil one does, start Ember in access-gate-only \
              mode (--gate-only) to use Discord without plugins, or wait for an update."
          ),
       );
@@ -108,7 +120,7 @@ fn run() {
       log::error!("recovery: {err}");
       alert(
          TITLE,
-         &format!("Installing Sunbird {version} failed: {err}"),
+         &format!("Installing Ember {version} failed: {err}"),
       );
       return;
    }
@@ -122,22 +134,54 @@ fn run() {
    // An old Windows launcher ignores `--wait-pid` and would find this
    // Discord still running.
    refresh_launcher();
-   log::info!("recovery: installed Sunbird {version}, restarting");
+   log::info!("recovery: installed Ember {version}, restarting");
    if let Err(err) = restart() {
       alert(
          TITLE,
          &format!(
-            "Sunbird updated to {version}, but Discord could not be restarted ({err}). Quit \
-             Discord and open Sunbird again."
+            "Ember updated to {version}, but Discord could not be restarted ({err}). Quit \
+             Discord and open Ember again."
          ),
       );
+   }
+}
+
+/// Ember shows [`notice_once`] instead of the upstream update offer.
+const EMBER_NOTICE_ONLY: bool = true;
+
+/// Tells the user which Ember features this Discord build leaves off, once
+/// per build and set of failures, remembered beside the launcher.
+fn notice_once(failed: &str) {
+   let build = std::env::current_exe()
+      .ok()
+      .and_then(|exe| Some(exe.parent()?.file_name()?.to_string_lossy().into_owned()))
+      .unwrap_or_default();
+   let stamp = format!("{build}\n{failed}\n");
+   let marker = phoenix_ui_desktop::launcher()
+      .and_then(|launcher| Some(launcher.parent()?.join("patch-notice.txt")));
+   if let Some(marker) = &marker
+      && std::fs::read_to_string(marker).is_ok_and(|seen| seen == stamp)
+   {
+      return;
+   }
+   alert(
+      "Ember",
+      &format!(
+         "Ember is running on this Discord build ({build}) with some features off:\n\n\
+          {failed}\n\nDiscord works normally, and plugins that don't need these still run. \
+          Ember's settings page and plugin buttons come back once Ember supports this build.\n\n\
+          This message shows once per Discord build."
+      ),
+   );
+   if let Some(marker) = marker {
+      let _ = std::fs::write(marker, stamp);
    }
 }
 
 /// Spawns the launcher to start Discord again once this process exits, then
 /// exits. Returns only when it could not.
 pub fn restart() -> Result<(), String> {
-   let launcher = phoenix_ui_desktop::launcher().ok_or("the Sunbird launcher is not installed")?;
+   let launcher = phoenix_ui_desktop::launcher().ok_or("the Ember launcher is not installed")?;
    spawn_after_exit(&launcher, std::process::id())
       .map_err(|err| format!("{}: {err}", launcher.display()))?;
    std::process::exit(0);
@@ -206,7 +250,7 @@ pub fn update_launcher(crcs: &BTreeMap<String, u32>) -> Result<bool, String> {
    let home = loader
       .parent()
       .ok_or("the loader path has no parent directory")?;
-   let launcher = phoenix_ui_desktop::launcher().ok_or("the Sunbird launcher is not installed")?;
+   let launcher = phoenix_ui_desktop::launcher().ok_or("the Ember launcher is not installed")?;
    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
    replace_launcher(home, &launcher, expected)
 }
@@ -230,7 +274,7 @@ fn replace_launcher(_home: &Path, launcher: &Path, expected: u32) -> Result<bool
    let bytes = update::download_released(LAUNCHER, b"MZ", expected)?;
    swap(launcher, &bytes)?;
    // Held only when a launcher still runs; its next start removes it then.
-   let _ = std::fs::remove_file(launcher.with_file_name("sunbird.exe.old"));
+   let _ = std::fs::remove_file(launcher.with_file_name("ember.exe.old"));
    Ok(true)
 }
 
@@ -248,7 +292,7 @@ fn replace_launcher(home: &Path, launcher: &Path, expected: u32) -> Result<bool,
       return Ok(false);
    }
    let script = if cfg!(target_os = "macos") {
-      // Sunbird.app in /Applications belongs to the admin who installed it.
+      // Ember.app in /Applications belongs to the admin who installed it.
       let contents = launcher.join("Contents");
       if !writable(&contents) || !writable(&contents.join("MacOS")) {
          return Ok(false);
@@ -356,11 +400,11 @@ pub fn install_loader(version: &str, update: &Update) -> Result<(), String> {
       return Err(match managed::loader() {
          managed::Loader::Development(Some(path)) => {
             format!(
-               "{} was not installed by the Sunbird launcher, so it is left alone",
+               "{} was not installed by the Ember launcher, so it is left alone",
                path.display()
             )
          },
-         _ => "this loader was not installed by the Sunbird launcher".to_owned(),
+         _ => "this loader was not installed by the Ember launcher".to_owned(),
       });
    };
    let stamp = dest.with_file_name(managed::STAMP);
@@ -470,8 +514,8 @@ mod tests {
          Some("https://assets.sunbird.tools")
       );
       let macos = "#!/bin/sh\nhome='/Users/a/Library/Application \
-                   Support/Sunbird'\ndiscord='/Applications/Discord \
-                   Phoenix.app'\ncopy=\"$home/Sunbird.app\"\n      source=$discord\n";
+                   Support/Ember'\ndiscord='/Applications/Discord \
+                   Phoenix.app'\ncopy=\"$home/Ember.app\"\n      source=$discord\n";
       assert_eq!(
          super::script_value(macos, "discord").as_deref(),
          Some("/Applications/Discord Phoenix.app")

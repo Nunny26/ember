@@ -8,15 +8,15 @@
 //! code. Quit Discord first: a second instance hands off to the running one
 //! and exits.
 //!
-//! Without a DLL argument it installs itself to `%LOCALAPPDATA%\Sunbird` with
+//! Without a DLL argument it installs itself to `%LOCALAPPDATA%\Ember` with
 //! Start Menu and Desktop shortcuts, and fetches the site's newest
 //! `phoenix.dll` there before each launch, replacing itself first when the
 //! site ships a newer launcher. Discord's own files stay untouched, so its
-//! updates never undo Sunbird. `--uninstall` removes both.
+//! updates never undo Ember. `--uninstall` removes both.
 //!
 //! `--channel <stable|prerelease>`, or `SUNBIRD_CHANNEL`, saves the update
 //! channel in `launcher.conf` before the download, so an install whose
-//! prerelease won't start can go back to stable without Sunbird's settings.
+//! prerelease won't start can go back to stable without Ember's settings.
 //!
 //! `--discord <dir>`, or `SUNBIRD_DISCORD`, starts the Discord Phoenix in
 //! `dir` (an install folder holding `app`, or the folder holding the
@@ -81,7 +81,10 @@ mod windows {
          Ordering,
       },
       thread,
-      time::Duration,
+      time::{
+         Duration,
+         Instant,
+      },
    };
 
    use misstep::{
@@ -105,6 +108,8 @@ mod windows {
       "sunbird-windows-x86_64.exe"
    };
    const SITE: &str = "https://assets.sunbird.tools";
+   /// Ember never fetches loaders or launchers from the upstream site.
+   const EMBER_LOCAL_ONLY: bool = true;
    /// The released launchers. Google Safe Browsing flagged the whole site for
    /// serving them unsigned, so GitHub serves them until they are signed. A
    /// release also carries `version.json` and the Windows loaders, for a
@@ -176,6 +181,14 @@ mod windows {
          size: *mut u32,
       ) -> i32;
       fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+      fn GetProcessTimes(
+         process: Handle,
+         creation: *mut u64,
+         exit: *mut u64,
+         kernel: *mut u64,
+         user: *mut u64,
+      ) -> i32;
+      fn GetSystemTimeAsFileTime(time: *mut u64);
    }
 
    #[link(name = "advapi32")]
@@ -187,6 +200,11 @@ mod windows {
    unsafe extern "system" {
       fn MessageBoxW(window: Handle, text: *const u16, caption: *const u16, kind: u32) -> i32;
       fn SendMessageW(window: Handle, message: u32, wparam: usize, lparam: isize) -> isize;
+      fn EnumWindows(callback: unsafe extern "system" fn(Handle, isize) -> i32, data: isize)
+      -> i32;
+      fn GetWindowThreadProcessId(window: Handle, process_id: *mut u32) -> u32;
+      fn IsWindowVisible(window: Handle) -> i32;
+      fn SetForegroundWindow(window: Handle) -> i32;
    }
 
    /// Where the site serves `version.json` and the loaders. `SUNBIRD_SITE`
@@ -229,7 +247,7 @@ mod windows {
          MessageBoxW(
             ptr::null_mut(),
             wide(text).as_ptr(),
-            wide("Sunbird").as_ptr(),
+            wide("Ember").as_ptr(),
             icon,
          )
       };
@@ -258,7 +276,7 @@ mod windows {
          MessageBoxW(
             ptr::null_mut(),
             wide(text).as_ptr(),
-            wide("Sunbird").as_ptr(),
+            wide("Ember").as_ptr(),
             0x24,
          ) == 6
       }
@@ -358,6 +376,114 @@ mod windows {
       found
    }
 
+   /// A visible top-level window of process `pid`, once Discord has drawn one.
+   fn visible_window(pid: u32) -> Option<Handle> {
+      struct Search {
+         pid:   u32,
+         found: Handle,
+      }
+      unsafe extern "system" fn each(window: Handle, data: isize) -> i32 {
+         // SAFETY: `visible_window` passes its `Search`, alive for the walk.
+         let search = unsafe { &mut *(data as *mut Search) };
+         let mut owner = 0;
+         // SAFETY: a window handle from EnumWindows and a valid out pointer.
+         unsafe { GetWindowThreadProcessId(window, &raw mut owner) };
+         // SAFETY: as above.
+         if owner == search.pid && unsafe { IsWindowVisible(window) } != 0 {
+            search.found = window;
+            return 0;
+         }
+         1
+      }
+      let mut search = Search {
+         pid,
+         found: ptr::null_mut(),
+      };
+      // SAFETY: the callback only reads windows and writes `search`.
+      unsafe { EnumWindows(each, (&raw mut search) as isize) };
+      (!search.found.is_null()).then_some(search.found)
+   }
+
+   /// How long ago `process` started, or `None` when Windows won't say.
+   fn process_age(process: Handle) -> Option<Duration> {
+      let (mut created, mut exit, mut kernel, mut user, mut now) = (0u64, 0, 0, 0, 0);
+      // SAFETY: a handle with query rights from `running`, and out pointers.
+      let ok = unsafe {
+         GetProcessTimes(
+            process,
+            &raw mut created,
+            &raw mut exit,
+            &raw mut kernel,
+            &raw mut user,
+         )
+      } != 0;
+      // SAFETY: an out pointer.
+      unsafe { GetSystemTimeAsFileTime(&raw mut now) };
+      // FILETIMEs count 100 ns.
+      ok.then(|| Duration::from_nanos(now.saturating_sub(created).saturating_mul(100)))
+   }
+
+   /// Waits for Discord `pid` to show its window, under a small progress
+   /// dialog when that takes longer than a warm start. The first start after
+   /// Ember or Discord updates searches Discord again for what Ember patches,
+   /// which takes a few seconds before any window appears. Returns the window,
+   /// or `None` if Discord exited (it handed off to a running one) or never
+   /// showed one.
+   fn wait_for_window(pid: u32, process: Handle) -> Option<Handle> {
+      const QUIET: Duration = Duration::from_millis(2500);
+      const LIMIT: Duration = Duration::from_secs(90);
+      let started = Instant::now();
+      // As an address, so the waiting thread can share it.
+      let process = process as usize;
+      let exited = || {
+         // SAFETY: a process handle with SYNCHRONIZE, open for the wait.
+         unsafe { WaitForSingleObject(process as Handle, 0) == 0 }
+      };
+      while started.elapsed() < QUIET {
+         if let Some(window) = visible_window(pid) {
+            return Some(window);
+         }
+         if exited() {
+            return None;
+         }
+         thread::sleep(Duration::from_millis(100));
+      }
+      let found = std::sync::Mutex::new(None);
+      let waited = progress(
+         "Starting Discord with Ember...",
+         "Ember is getting Discord ready. The first start after an update takes a few seconds.",
+         |state| {
+            // Discord's cold start, Ember's search included, takes about 12 s.
+            const EXPECTED: f64 = 12.0;
+            loop {
+               if let Some(window) = visible_window(pid) {
+                  *found.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                     Some(window as usize);
+                  return Ok(());
+               }
+               let elapsed = started.elapsed();
+               if exited() || elapsed > LIMIT || state.cancel.load(Ordering::Relaxed) {
+                  return Ok(());
+               }
+               let share = (elapsed.as_secs_f64() / EXPECTED).min(0.95);
+               state.permille.store((share * 1000.0) as u32, Ordering::Relaxed);
+               thread::sleep(Duration::from_millis(100));
+            }
+         },
+      );
+      drop(waited);
+      let window = found
+         .into_inner()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+      window.map(|window| window as Handle)
+   }
+
+   fn open_process(pid: u32) -> Option<Handle> {
+      // SAFETY: opens by pid, checked for null.
+      let process = unsafe { OpenProcess(PROCESS_ACCESS, 0, pid) };
+      (!process.is_null()).then_some(process)
+   }
+
    const fn as_bytes(words: &[u64]) -> &[u8] {
       // SAFETY: any `u64`s are valid bytes, and the length covers them.
       unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), size_of_val(words)) }
@@ -439,7 +565,7 @@ mod windows {
    /// every restart through the launcher starts the same install.
    const DISCORD_VAR: &str = "SUNBIRD_DISCORD";
 
-   /// Where the launcher takes Sunbird from, as `crates/runtime/src/update.rs`
+   /// Where the launcher takes Ember from, as `crates/runtime/src/update.rs`
    /// names them in `launcher.conf`.
    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
    enum Channel {
@@ -567,7 +693,7 @@ mod windows {
    }
 
    /// The folder holding Discord's executable: `--discord`'s, saved when this
-   /// run installs Sunbird, else `SUNBIRD_DISCORD`'s, else the saved one
+   /// run installs Ember, else `SUNBIRD_DISCORD`'s, else the saved one
    /// unless this run installs, else the only Phoenix install found or the
    /// one the user picks, which is saved. With none found, the one the user
    /// installs from the `wanted` channel's pins. `None` when the user closed a
@@ -736,9 +862,9 @@ mod windows {
          })
          .collect();
       let picked = command_links(
-         "Which Discord should Sunbird start?",
-         "Sunbird found more than one Discord Phoenix install and starts the one you pick from \
-          now on. Run the Sunbird installer again to switch.",
+         "Which Discord should Ember start?",
+         "Ember found more than one Discord Phoenix install and starts the one you pick from \
+          now on. Run the Ember installer again to switch.",
          &labels,
       );
       match picked {
@@ -747,8 +873,8 @@ mod windows {
          Choice::NoDialog => {
             let index = apps.iter().position(|app| app == default).unwrap_or(0);
             inform(&format!(
-               "Sunbird found {} Discord Phoenix installs and starts the one in {}.\n\nRun the \
-                Sunbird installer with --discord <folder> to start another.",
+               "Ember found {} Discord Phoenix installs and starts the one in {}.\n\nRun the \
+                Ember installer with --discord <folder> to start another.",
                apps.len(),
                apps[index].display()
             ));
@@ -778,7 +904,7 @@ mod windows {
          .zip(FIRST..)
          .map(|(text, id)| TaskButton { id, text: text.as_ptr() })
          .collect();
-      let (title, instruction, content) = (wide("Sunbird"), wide(instruction), wide(content));
+      let (title, instruction, content) = (wide("Ember"), wide(instruction), wide(content));
       let config = TaskConfig {
          // `TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS`.
          flags: 0x18,
@@ -855,7 +981,7 @@ mod windows {
       let Some(show) = task_dialog() else {
          return false;
       };
-      let (title, instruction) = (wide("Sunbird"), wide(instruction));
+      let (title, instruction) = (wide("Ember"), wide(instruction));
       // As wide as the lines that replace it, which keep its size.
       let content = wide(opening);
       let config = TaskConfig {
@@ -940,7 +1066,7 @@ mod windows {
    /// Whether a self-update started this launcher, and the channel
    /// `SUNBIRD_CHANNEL` asks for. Both are removed, so Discord and the
    /// launcher an in-app restart starts don't inherit them: that restart
-   /// follows a channel switched in Sunbird's settings since.
+   /// follows a channel switched in Ember's settings since.
    fn take_env() -> (bool, Option<String>) {
       let self_updated = env::var_os(SELF_UPDATED).is_some();
       let channel = env::var(CHANNEL_VAR).ok().filter(|name| !name.is_empty());
@@ -965,20 +1091,20 @@ mod windows {
 
    fn named_channel(name: &str) -> misstep::Result<Channel> {
       Channel::parse(name).with_context(|| {
-         format!("There is no Sunbird channel named {name:?}. Use stable or prerelease.")
+         format!("There is no Ember channel named {name:?}. Use stable or prerelease.")
       })
    }
 
-   /// `launcher.conf` in Sunbird's home beside `app`'s data, which its
+   /// `launcher.conf` in Ember's home beside `app`'s data, which its
    /// settings write (`crates/runtime-desktop/src/config.rs`).
    fn conf_path(local: &Path, app: &Path) -> PathBuf {
       crate::discord::data_dir(local, app)
-         .join("sunbird")
+         .join("ember")
          .join("launcher.conf")
    }
 
    /// The channel to update from: the one asked for, saved first so
-   /// Sunbird's settings and later starts follow it, or the saved one.
+   /// Ember's settings and later starts follow it, or the saved one.
    fn channel(local: &Path, app: &Path, asked: Option<Channel>) -> misstep::Result<Channel> {
       let path = conf_path(local, app);
       let conf = match fs::read_to_string(&path) {
@@ -986,7 +1112,7 @@ mod windows {
          Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
          // Saving would drop the file's other settings unseen.
          Err(err) if asked.is_some() => {
-            misstep::bail!("Sunbird couldn't read {}: {err}", path.display());
+            misstep::bail!("Ember couldn't read {}: {err}", path.display());
          },
          Err(_) => return Ok(Channel::default()),
       };
@@ -999,7 +1125,7 @@ mod windows {
          fs::create_dir_all(path.parent().unwrap_or(local))
             .and_then(|()| fs::write(&fresh, with_channel(&conf, asked)))
             .and_then(|()| fs::rename(&fresh, &path))
-            .with_context(|| format!("Sunbird couldn't save its channel in {}.", path.display()))?;
+            .with_context(|| format!("Ember couldn't save its channel in {}.", path.display()))?;
       }
       Ok(asked)
    }
@@ -1031,7 +1157,7 @@ mod windows {
          .filter(|dir| !dir.is_empty())
          .map(PathBuf::from)
          .context("Windows didn't say where your AppData folder is (LOCALAPPDATA is unset).")?;
-      let home = local.join("Sunbird");
+      let home = local.join("Ember");
       let (self_updated, channel_var) = take_env();
       let mut args = env::args_os().skip(1).peekable();
       if let Some(pid) = wait_pid(&mut args)? {
@@ -1048,7 +1174,7 @@ mod windows {
       }
       let args: Vec<OsString> = args.collect();
       let installing =
-         !dev_run(&args) && !same_file(&env::current_exe()?, &home.join("sunbird.exe"));
+         !dev_run(&args) && !same_file(&env::current_exe()?, &home.join("ember.exe"));
       let mut args = args.into_iter().peekable();
       let Some(app) = discord_app(&local, &home, asked_app, installing, asked)? else {
          return Ok(());
@@ -1071,7 +1197,7 @@ mod windows {
       let launcher = if explicit.is_some() {
          env::current_exe()?
       } else {
-         home.join("sunbird.exe")
+         home.join("ember.exe")
       };
       let dll = if let Some(path) = &explicit {
          PathBuf::from(path)
@@ -1082,25 +1208,51 @@ mod windows {
       };
       let dll = dll
          .canonicalize()
-         .context("Sunbird couldn't find its phoenix.dll. Open Sunbird again to download it.")?;
+         .context("Ember couldn't find its phoenix.dll. Open Ember again to download it.")?;
       args.next_if(|arg| arg == "--");
       let args: Vec<OsString> = args.collect();
 
-      // A second Discord hands off to the running one and exits, so Sunbird
+      // A second Discord hands off to the running one and exits, so Ember
       // would never run in the Discord the user sees.
       let open = running(&exe);
       if !open.is_empty() {
          let dll_name = dll.file_name().unwrap_or_default();
          let with_sunbird = open.iter().any(|&(_, pid)| has_module(pid, dll_name));
+         // An Ember Discord that is still starting has no window yet, and
+         // starting Discord.exe to bring it forward would race it: the plain
+         // Discord could start first and the Ember one would hand off to it.
+         // So wait for the starting one's window instead.
+         let starting = with_sunbird
+            && !no_runtime
+            && open.iter().all(|&(_, pid)| visible_window(pid).is_none())
+            && open.iter().any(|&(process, pid)| {
+               has_module(pid, dll_name)
+                  && process_age(process).is_some_and(|age| age < Duration::from_secs(90))
+            });
+         if starting {
+            let window = open
+               .iter()
+               .filter(|&&(_, pid)| has_module(pid, dll_name))
+               .find_map(|&(process, pid)| wait_for_window(pid, process));
+            if let Some(window) = window {
+               // SAFETY: a window handle; failing only leaves it behind.
+               unsafe { SetForegroundWindow(window) };
+            }
+            for (process, _) in open {
+               // SAFETY: opened by `running`, closed once.
+               unsafe { CloseHandle(process) };
+            }
+            return Ok(());
+         }
          let restart = if no_runtime {
             ask(
-               "Discord is already running.\n\nRestart it without the Sunbird plugin runtime? A \
+               "Discord is already running.\n\nRestart it without the Ember plugin runtime? A \
                 call you are in will end.",
             )
          } else {
             !with_sunbird
                && ask(
-                  "Discord is already running without Sunbird.\n\nRestart it with Sunbird? A call \
+                  "Discord is already running without Ember.\n\nRestart it with Ember? A call \
                    you are in will end.",
                )
          };
@@ -1127,16 +1279,84 @@ mod windows {
          }
       }
 
+      // An update the running Ember downloaded goes in now, before Discord
+      // loads anything from it.
+      apply_staged(&launcher.with_file_name("update"));
       if let Err(err) = crate::discord::apply(&home, &app) {
          alert(&format!("{err:#}"));
       }
       // An update may have renamed the executable.
       let exe = crate::discord::client(&app).unwrap_or(exe);
       set_restart_env(&launcher, explicit.as_ref().map(|_| dll.as_path()), no_runtime);
-      launch(&exe, &app, &dll, &args).context(
-         "Sunbird couldn't start Discord. If an antivirus blocked it, allow Sunbird and open it \
+      let pid = launch(&exe, &app, &dll, &args).context(
+         "Ember couldn't start Discord. If an antivirus blocked it, allow Ember and open it \
           again.",
-      )
+      )?;
+      if let Some(process) = open_process(pid) {
+         wait_for_window(pid, process);
+         // SAFETY: opened above, closed once.
+         unsafe { CloseHandle(process) };
+      }
+      Ok(())
+   }
+
+   /// Moves the files of an Ember update into place. `runtime-desktop`'s
+   /// `ember_update` downloads and checks them into `staging`, then writes
+   /// `ready.txt`: the version, then `asset<TAB>destination` lines.
+   fn apply_staged(staging: &Path) {
+      let Ok(ready) = fs::read_to_string(staging.join("ready.txt")) else {
+         return;
+      };
+      let version = ready.lines().next().unwrap_or_default().trim().to_owned();
+      let mut failed = Vec::new();
+      for line in ready.lines().skip(1) {
+         let Some((asset, to)) = line.split_once('\t') else {
+            continue;
+         };
+         if let Err(err) = place_staged(&staging.join(asset), Path::new(to)) {
+            failed.push(format!("{asset}: {err}"));
+         }
+      }
+      if failed.is_empty() {
+         let _ = fs::remove_dir_all(staging);
+         println!("updated Ember to {version}");
+      } else {
+         // Ember downloads it again later, rather than retrying every start.
+         let _ = fs::remove_file(staging.join("ready.txt"));
+         alert(&format!(
+            "Ember couldn't finish updating to {version}, so some files are still the old \
+             ones:\n\n{}",
+            failed.join("\n")
+         ));
+      }
+   }
+
+   /// Puts `from` at `to`, keeping the old file until the new one is in. A
+   /// running launcher can be renamed but not replaced, so its old copy stays
+   /// as `ember.exe.old` until the next start removes it.
+   fn place_staged(from: &Path, to: &Path) -> io::Result<()> {
+      if let Some(dir) = to.parent() {
+         fs::create_dir_all(dir)?;
+      }
+      let is_me = env::current_exe().is_ok_and(|me| same_file(&me, to));
+      let mut aside = to.as_os_str().to_owned();
+      aside.push(".old");
+      let aside = PathBuf::from(aside);
+      let had = to.exists();
+      if had {
+         let _ = fs::remove_file(&aside);
+         fs::rename(to, &aside)?;
+      }
+      if let Err(err) = fs::rename(from, to).or_else(|_| fs::copy(from, to).map(drop)) {
+         if had {
+            let _ = fs::rename(&aside, to);
+         }
+         return Err(err);
+      }
+      if had && !is_me {
+         let _ = fs::remove_file(&aside);
+      }
+      Ok(())
    }
 
    /// `--install-discord`: installs the build the user picks in place of the
@@ -1169,8 +1389,8 @@ mod windows {
       let builds = crate::install::builds(pins.as_deref(), PLATFORM);
       let Some(first) = builds.first() else {
          misstep::bail!(
-            "Sunbird couldn't list Discord's builds, so Discord wasn't installed.\n\nCheck your \
-             internet connection, then open Sunbird again."
+            "Ember couldn't list Discord's builds, so Discord wasn't installed.\n\nCheck your \
+             internet connection, then open Ember again."
          );
       };
       let labels: Vec<String> = builds
@@ -1180,7 +1400,7 @@ mod windows {
       let content = installed.as_ref().map_or_else(
          || {
             format!(
-               "Discord Phoenix isn't installed. Sunbird downloads the build you pick from \
+               "Discord Phoenix isn't installed. Ember downloads the build you pick from \
                 Discord's servers into {}.",
                app.display()
             )
@@ -1192,7 +1412,7 @@ mod windows {
             )
          },
       );
-      let picked = match command_links("Which Discord should Sunbird install?", &content, &labels) {
+      let picked = match command_links("Which Discord should Ember install?", &content, &labels) {
          Choice::Picked(index) => index,
          Choice::Declined => return Ok(None),
          Choice::NoDialog => {
@@ -1218,15 +1438,15 @@ mod windows {
          None => Ok(false),
          Some(Err(err)) => {
             Err(err.context(format!(
-               "Sunbird couldn't download Discord {version}.\n\nCheck your internet connection, \
-                then open Sunbird again."
+               "Ember couldn't download Discord {version}.\n\nCheck your internet connection, \
+                then open Ember again."
             )))
          },
          Some(Ok(staged)) => {
             (|| -> misstep::Result<bool> {
                crate::install::replace(&staged, &app, &work.join("old")).with_context(|| {
                   format!(
-                     "Sunbird couldn't put Discord {version} in {}. Quit Discord, then try again.",
+                     "Ember couldn't put Discord {version} in {}. Quit Discord, then try again.",
                      app.display()
                   )
                })?;
@@ -1238,7 +1458,7 @@ mod windows {
       if !placed? {
          return Ok(None);
       }
-      // What Sunbird staged for the Discord this replaced.
+      // What Ember staged for the Discord this replaced.
       let _ = fs::remove_dir_all(home.join("discord"));
       save_app(home, &app);
       if installed.is_some()
@@ -1259,7 +1479,7 @@ mod windows {
             });
             (
                format!("Discord {version} (recommended)"),
-               format!("The build Sunbird is tested with{size}"),
+               format!("The build Ember is tested with{size}"),
             )
          },
          crate::install::Source::Latest(channel) => {
@@ -1282,12 +1502,12 @@ mod windows {
       }
       if crate::discord::client(app).is_some() {
          misstep::bail!(
-            "{} holds the Electron Discord app. Sunbird runs on Discord Phoenix only.",
+            "{} holds the Electron Discord app. Ember runs on Discord Phoenix only.",
             app.display()
          );
       }
       misstep::bail!(
-         "Discord Phoenix is not installed in {}. Install it first, then open Sunbird again.",
+         "Discord Phoenix is not installed in {}. Install it first, then open Ember again.",
          app.display()
       );
    }
@@ -1318,7 +1538,7 @@ mod windows {
       app: &Path,
       dll: &Path,
       args: &[OsString],
-   ) -> misstep::Result<()> {
+   ) -> misstep::Result<u32> {
       let mut command = Vec::new();
       append_quoted(&mut command, exe.as_os_str());
       for arg in args {
@@ -1372,7 +1592,7 @@ mod windows {
          info.process_id,
          dll.display()
       );
-      Ok(())
+      Ok(info.process_id)
    }
 
    /// Copies `dll` into the child and queues `LoadLibraryW` on its main
@@ -1415,7 +1635,7 @@ mod windows {
    /// Copies this launcher into `home`, adds its shortcuts once, and brings
    /// the launcher and `phoenix.dll` up to the site's versions, read from the
    /// latest GitHub release when the site can't be reached. A failed update
-   /// keeps what is already there, so Sunbird still starts offline.
+   /// keeps what is already there, so Ember still starts offline.
    /// `None` when a newer launcher took over the start. A loader from another
    /// channel than the one `asked` or saved is replaced even with updates off,
    /// and a Discord build in `app` the newest loader no longer runs on gets
@@ -1430,14 +1650,14 @@ mod windows {
    ) -> misstep::Result<Option<PathBuf>> {
       let channel = channel(local, app, asked)?;
       fs::create_dir_all(home)?;
-      let launcher = home.join("sunbird.exe");
+      let launcher = home.join("ember.exe");
       // What the last self-update moved aside, once that launcher exited.
-      let _ = fs::remove_file(home.join("sunbird.exe.old"));
+      let _ = fs::remove_file(home.join("ember.exe.old"));
       let me = env::current_exe()?;
       let copied = !same_file(&me, &launcher);
       if copied {
          fs::copy(&me, &launcher).with_context(|| {
-            format!("Sunbird couldn't install itself into {}.", home.display())
+            format!("Ember couldn't install itself into {}.", home.display())
          })?;
          // Missing shortcuts never stop Discord from starting, and a shortcut
          // the user deleted stays deleted until they run the installer again.
@@ -1449,6 +1669,17 @@ mod windows {
          let _ = crate::shortcuts::route(app, &launcher);
       }
       let dll = home.join("phoenix.dll");
+      // Ember ships its loader beside the launcher and never downloads one:
+      // the upstream site would replace Ember's loader with Ember's.
+      if EMBER_LOCAL_ONLY {
+         if dll.is_file() {
+            return Ok(Some(dll));
+         }
+         misstep::bail!(
+            "Ember's phoenix.dll is missing from {}.\n\nRun install-ember.ps1 again.",
+            home.display()
+         );
+      }
       let auto = auto_update(local, app);
       let installed = fs::read_to_string(home.join("version.txt")).unwrap_or_default();
       // A missing stamp names no channel, so the DLL beside it is replaced.
@@ -1519,8 +1750,8 @@ mod windows {
          Ok(false) => Ok(None),
          Err(err) if !dll.is_file() => {
             Err(err.context(
-               "Sunbird couldn't download its files, so Discord wasn't started.\n\nCheck your \
-                internet connection, then open Sunbird again. A Wi-Fi sign-in page, an \
+               "Ember couldn't download its files, so Discord wasn't started.\n\nCheck your \
+                internet connection, then open Ember again. A Wi-Fi sign-in page, an \
                 antivirus, or a DNS or web filter can also block the download.",
             ))
          },
@@ -1529,7 +1760,7 @@ mod windows {
    }
 
    /// The Discord build `site`'s newest loader is released with, when
-   /// `build`, the one this start runs, is older. Sunbird downloads that build
+   /// `build`, the one this start runs, is older. Ember downloads that build
    /// in the background (`runtime-desktop/src/discord_update.rs`), and the
    /// start that installs it brings the loader too, so a new loader never runs
    /// on the Discord its release replaced. `None` offline or without a pin,
@@ -1544,7 +1775,7 @@ mod windows {
    /// Whether `dll` is a loader that downloads the pinned Discord by itself
    /// (`runtime-desktop/src/discord_update.rs`), and so may be kept until it
    /// has. An older one asks only once, so keeping it after that answer would
-   /// never update Sunbird again.
+   /// never update Ember again.
    fn fetches_discord(dll: &Path) -> bool {
       const MARK: &[u8] = b"sunbird-fetches-discord;";
       fs::read(dll).is_ok_and(|bytes| bytes.windows(MARK.len()).any(|window| window == MARK))
@@ -1591,7 +1822,7 @@ mod windows {
          return Ok(false);
       }
       let fresh = launcher.with_file_name(format!("sunbird.exe.{}.new", std::process::id()));
-      let installed = download(url, &fresh, "Downloading the Sunbird update", 1).and_then(|()| {
+      let installed = download(url, &fresh, "Downloading the Ember update", 1).and_then(|()| {
          if !is_launcher(&fs::read(&fresh)?, expected) {
             misstep::bail!("the downloaded sunbird.exe is not the one version.json lists");
          }
@@ -1650,7 +1881,7 @@ mod windows {
       Ok(())
    }
 
-   /// Whether `launcher.conf`, which Sunbird's settings write into its home
+   /// Whether `launcher.conf`, which Ember's settings write into its home
    /// (`crates/runtime-desktop/src/config.rs`), leaves updates on.
    fn auto_update(local: &Path, app: &Path) -> bool {
       fs::read_to_string(conf_path(local, app)).map_or(true, |text| auto_update_in(&text))
@@ -1766,7 +1997,7 @@ mod windows {
          return Err(err.into());
       }
       if let Err(install) = replace(dll, fresh) {
-         // A failed swap must not leave Sunbird without a DLL: the one moved
+         // A failed swap must not leave Ember without a DLL: the one moved
          // aside went back into place, and this launch carries on with it.
          let _ = fs::remove_file(fresh);
          if dll.is_file() {
@@ -1805,14 +2036,14 @@ mod windows {
          .and_then(crate::discord::app_in)
          .or_else(|| saved_app(home))
          .unwrap_or_else(|| default_app(local));
-      let _ = crate::shortcuts::sync(&app, &home.join("sunbird.exe"), true);
+      let _ = crate::shortcuts::sync(&app, &home.join("ember.exe"), true);
       // SAFETY: both strings are NUL-terminated and outlive the call. A
       // value that isn't there is not an error worth reporting.
       unsafe {
          RegDeleteKeyValueW(
             HKEY_CURRENT_USER,
             wide(r"Software\Microsoft\Windows\CurrentVersion\Run").as_ptr(),
-            wide("Sunbird").as_ptr(),
+            wide("Ember").as_ptr(),
          );
       }
       match fs::remove_dir_all(home) {
@@ -1823,7 +2054,7 @@ mod windows {
                home.display()
             ));
          },
-         _ => inform("Sunbird is uninstalled. Discord itself was not changed."),
+         _ => inform("Ember is uninstalled. Discord itself was not changed."),
       }
    }
 
@@ -1915,10 +2146,10 @@ mod windows {
             Err(std::io::Error::other("HTTP 404")).context("fetching version.json")?;
             Ok(())
          }
-         let err = download().context("Sunbird couldn't download its files.").unwrap_err();
+         let err = download().context("Ember couldn't download its files.").unwrap_err();
          assert_eq!(
             super::describe(&err),
-            "Sunbird couldn't download its files.\n\nDetails: fetching version.json: HTTP 404"
+            "Ember couldn't download its files.\n\nDetails: fetching version.json: HTTP 404"
          );
          let bare: misstep::Report = std::io::Error::other("no context").into();
          assert_eq!(super::describe(&bare), "no context");
@@ -1940,13 +2171,13 @@ mod windows {
          let dir = std::env::temp_dir().join(format!("sunbird-replace-{}", std::process::id()));
          let _ = std::fs::remove_dir_all(&dir);
          std::fs::create_dir_all(&dir).unwrap();
-         let dest = dir.join("sunbird.exe");
-         let fresh = dir.join("sunbird.exe.1.new");
+         let dest = dir.join("ember.exe");
+         let fresh = dir.join("ember.exe.1.new");
          std::fs::write(&dest, "old").unwrap();
          std::fs::write(&fresh, "new").unwrap();
          super::replace(&dest, &fresh).unwrap();
          assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");
-         assert!(!fresh.exists() && !dir.join("sunbird.exe.old").exists());
+         assert!(!fresh.exists() && !dir.join("ember.exe.old").exists());
          // Without a fresh file it fails, and the current one goes back.
          assert!(super::replace(&dest, &fresh).is_err());
          assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");

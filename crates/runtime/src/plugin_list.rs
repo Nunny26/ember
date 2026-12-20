@@ -73,9 +73,9 @@ pub enum ListError {
    NotStarted,
    #[error("the file is over 1 MiB, not a plugin list")]
    TooLarge,
-   #[error("not a Sunbird plugin list: {0}")]
+   #[error("not a Ember plugin list: {0}")]
    Json(serde_json::Error),
-   #[error("the list is format {0}, update Sunbird to import it")]
+   #[error("the list is format {0}, update Ember to import it")]
    Newer(u32),
 }
 
@@ -173,7 +173,7 @@ fn parse(bytes: &[u8]) -> Result<List, ListError> {
 pub struct Imported {
    pub applied:   usize,
    pub installed: Vec<String>,
-   /// Not installed here and not in Sunbird's catalog for this build.
+   /// Not installed here and not in Ember's catalog for this build.
    pub missing:   Vec<String>,
    pub failed:    Vec<String>,
    /// Settings this install's plugins don't have, or values they don't take.
@@ -202,7 +202,7 @@ impl fmt::Display for Imported {
 
 /// Applies a plugin list, `None` when the user declined.
 ///
-/// Installs the list's plugins this install lacks from Sunbird's catalog,
+/// Installs the list's plugins this install lacks from Ember's catalog,
 /// then sets each plugin's switch and settings as the list has them. Plugins
 /// and settings this install can't take are counted and skipped. Asks first,
 /// so it blocks.
@@ -285,7 +285,7 @@ fn confirmed(count: usize, install: &[&crate::update::Listed]) -> bool {
          .map(|item| item.name.as_str())
          .collect::<Vec<_>>()
          .join(", ");
-      message = format!("{message} Installs {names} from Sunbird's catalog.");
+      message = format!("{message} Installs {names} from Ember's catalog.");
    }
    let choices = [
       ChoiceSpec::new("Import", false),

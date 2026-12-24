@@ -16,6 +16,9 @@ pub enum Kind {
    Dll,
 }
 
+/// Where Ember's own version is, from either crate that includes this file.
+const EMBER_UPDATE: &str = "../runtime-desktop/src/ember_update.rs";
+
 const RT_VERSION: u16 = 16;
 const RT_MANIFEST: u16 = 24;
 
@@ -28,18 +31,24 @@ pub fn embed(kind: Kind, file_name: &str, description: &str, manifest: Option<&s
    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
       return;
    }
-   let version = env::var("CARGO_PKG_VERSION").expect("cargo sets CARGO_PKG_VERSION");
+   println!("cargo:rerun-if-changed={EMBER_UPDATE}");
+   let source = fs::read_to_string(EMBER_UPDATE).expect("reading ember_update.rs");
+   let version = source
+      .split_once("pub const VERSION: &str = \"")
+      .and_then(|(_, rest)| rest.split_once('"'))
+      .map(|(version, _)| version)
+      .expect("ember_update.rs names VERSION");
    let mut parts = [0u16; 4];
    for (part, text) in parts.iter_mut().zip(version.split('.')) {
       *part = text.parse().unwrap_or(0);
    }
    let version = format!("{}.{}.{}.{}", parts[0], parts[1], parts[2], parts[3]);
    let info = version_info(kind, parts, &[
-      ("CompanyName", "Sunbird"),
+      ("CompanyName", "Ember"),
       ("FileDescription", description),
       ("FileVersion", &version),
       ("OriginalFilename", file_name),
-      ("ProductName", "Sunbird"),
+      ("ProductName", "Ember"),
       ("ProductVersion", &version),
    ]);
 

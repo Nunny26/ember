@@ -3,14 +3,16 @@
    Publishes an Ember release on GitHub, which every install then updates to.
 
 .DESCRIPTION
-   Takes phoenix.dll, ember.exe and plugins\*.wasm from -Dist, writes
-   ember-update.json with each file's SHA-256 and size (what
-   crates/runtime-desktop/src/ember_update.rs reads), zips the folder for new
-   installs, and creates release v<VERSION> with the GitHub CLI.
+   Zips -Dist into ember-dist.zip and creates release v<VERSION> with it, using
+   the GitHub CLI. The zip is a release's only file: new installs unpack it, and
+   Ember's updater (crates/runtime-desktop/src/ember_update.rs) takes the
+   version from the tag and the zip's SHA-256 from GitHub.
 
-   Build first, copy the new phoenix.dll and ember.exe (phoenix-inject.exe)
-   into -Dist, and raise VERSION in ember_update.rs: installs only take a
-   release whose version is higher than their own.
+   Raise VERSION in ember_update.rs first, since installs only take a release
+   whose version is higher than their own, then build and copy the new
+   phoenix.dll into -Dist. Replace ember.exe (phoenix-inject.exe) only when the
+   launcher changed: a new file starts from nothing with antivirus. When -Dist
+   has no ember.exe, the newest release's one is kept.
 
 .EXAMPLE
    powershell -ExecutionPolicy Bypass -File .\scripts\publish-release.ps1 -Notes "Fixes the user panel button."
@@ -38,32 +40,45 @@ if ($released) {
    throw "$tag is already released. Raise VERSION in ember_update.rs and rebuild first."
 }
 
-$out = Join-Path ([IO.Path]::GetTempPath()) "ember-release-$version"
-Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory $out | Out-Null
-
-$files = New-Object System.Collections.ArrayList
-function Add-Asset([string]$Path, [string]$To) {
-   $name = Split-Path $Path -Leaf
-   Copy-Item $Path (Join-Path $out $name)
-   [void]$files.Add([ordered]@{
-      asset  = $name
-      to     = $To
-      sha256 = (Get-FileHash $Path -Algorithm SHA256).Hash.ToLowerInvariant()
-      size   = (Get-Item $Path).Length
-   })
+$loader = [IO.File]::ReadAllBytes((Join-Path $Dist 'phoenix.dll'))
+if (-not [Text.Encoding]::GetEncoding(28591).GetString($loader).Contains($version)) {
+   throw "phoenix.dll in $Dist isn't version $version. Rebuild it and copy it there."
 }
-Add-Asset (Join-Path $Dist 'phoenix.dll') 'loader'
-Add-Asset (Join-Path $Dist 'ember.exe') 'launcher'
-Get-ChildItem (Join-Path $Dist 'plugins') -Filter '*.wasm' | ForEach-Object { Add-Asset $_.FullName 'plugins' }
 
-$manifest = [ordered]@{ version = $version; notes = $Notes; files = $files } | ConvertTo-Json -Depth 4
-[IO.File]::WriteAllText((Join-Path $out 'ember-update.json'), $manifest)
-Compress-Archive -Path (Join-Path $Dist '*') -DestinationPath (Join-Path $out 'ember-dist.zip')
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$Dist = (Resolve-Path $Dist).Path.TrimEnd('\')
+$out = Join-Path ([IO.Path]::GetTempPath()) "ember-release-$version"
+New-Item -ItemType Directory -Force $out | Out-Null
+$zip = Join-Path $out 'ember-dist.zip'
+Remove-Item $zip -Force -ErrorAction SilentlyContinue
+
+$archive = [IO.Compression.ZipFile]::Open($zip, 'Create')
+try {
+   foreach ($file in Get-ChildItem $Dist -Recurse -File) {
+      $name = $file.FullName.Substring($Dist.Length + 1).Replace('\', '/')
+      [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $name)
+   }
+   if (-not (Test-Path (Join-Path $Dist 'ember.exe'))) {
+      Write-Host "No ember.exe in ${Dist}: keeping the newest release's launcher."
+      $old = Join-Path $out 'previous'
+      New-Item -ItemType Directory -Force $old | Out-Null
+      gh release download --repo $Repo --pattern 'ember-dist.zip' --dir $old --clobber
+      if ($LASTEXITCODE -ne 0) { throw "Couldn't download the newest release." }
+      $previous = [IO.Compression.ZipFile]::OpenRead((Join-Path $old 'ember-dist.zip'))
+      $from = $previous.GetEntry('ember.exe')
+      if (-not $from) { throw 'The newest release has no ember.exe either.' }
+      $entry = $archive.CreateEntry('ember.exe')
+      $entry.LastWriteTime = $from.LastWriteTime
+      $read = $from.Open(); $write = $entry.Open()
+      $read.CopyTo($write)
+      $write.Dispose(); $read.Dispose(); $previous.Dispose()
+   }
+} finally {
+   $archive.Dispose()
+}
 
 $title = "Ember $version"
 $body = if ($Notes) { $Notes } else { $title }
-$assets = Get-ChildItem $out | ForEach-Object { $_.FullName }
-gh release create $tag @assets --repo $Repo --title $title --notes $body
+gh release create $tag $zip --repo $Repo --title $title --notes $body
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
 Write-Host "Published ${title}: installs pick it up within a few hours, or from About -> Check for Updates."
